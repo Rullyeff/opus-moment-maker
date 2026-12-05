@@ -297,7 +297,7 @@ function Dashboard() {
 
         <div className="mt-5 flex justify-end">
           <Button onClick={generate} disabled={!src || busy || duration <= 0 || maxClipsFor(range[1] - range[0], durMode) === 0} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
-            {processing ? "AI sedang memotong..." : `Buat ${count === maxCountChoice ? Math.min(maxClipsFor(range[1] - range[0], durMode), 200) : count} klip ${durationLabel(durMode)} dengan AI`}
+            {processing ? "AI sedang memotong..." : `Buat ${count === maxCountChoice ? makeClips(range[0], range[1], maxCountChoice, durMode).length : count} klip ${durationLabel(durMode)} dengan AI`}
           </Button>
         </div>
 
