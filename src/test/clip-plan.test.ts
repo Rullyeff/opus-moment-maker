@@ -47,11 +47,12 @@ describe("Jumlah klip yang dihasilkan", () => {
 });
 
 describe("Durasi setiap klip", () => {
-  it("menawarkan pilihan 30, 45, 60 detik dan variasi 30–60", () => {
-    expect(clipDurationChoices).toEqual([30, "auto-unlimited", 60, "auto"]);
+  it("menawarkan pilihan 30, 45, 60 detik, variasi 30–60 dan variasi 45–60", () => {
+    expect(clipDurationChoices).toEqual([30, "auto-unlimited", 60, "auto", "auto-45-60"]);
     expect(durationLabel("auto-unlimited")).toBe("minimal 45 detik");
     expect(defaultClipDurationMode).toBe("auto");
     expect(durationLabel("auto")).toBe("30–60 detik");
+    expect(durationLabel("auto-45-60")).toBe("45–60 detik");
   });
 
   it("memakai durasi 30–60 detik untuk setiap klip", () => {
@@ -104,6 +105,33 @@ describe("Bagian video yang terlalu pendek", () => {
     expect(clips).toHaveLength(1);
     expect(clips[0]?.start).toBe(0);
     expect(clips[0]?.end).toBe(20);
+  });
+});
+
+describe("Durasi variasi 45–60 detik", () => {
+  it("menjaga setiap klip di dalam 45–60 detik dan berbeda-beda", () => {
+    for (const clips of [makeClips(0, 1800, 6, "auto-45-60"), makeClips(0, 3000, 50, "auto-45-60"), makeClips(0, 600, 10, "auto-45-60")]) {
+      expect(clips.every((c) => dur(c) >= 45 && dur(c) <= 60)).toBe(true);
+    }
+    expect(new Set(makeClips(0, 1800, 6, "auto-45-60").map((c) => Math.round(dur(c)))).size).toBeGreaterThan(1);
+  });
+
+  it("mengurangi jumlah klip agar tetap minimal 45 detik", () => {
+    expect(maxClipsFor(180, "auto-45-60")).toBe(4);
+    const clips = makeClips(0, 100, 10, "auto-45-60");
+    expect(clips).toHaveLength(2);
+    expect(clips.every((c) => dur(c) >= 45 && dur(c) <= 60)).toBe(true);
+  });
+
+  it("tidak membuat klip saat rentang kurang dari 45 detik", () => {
+    expect(maxClipsFor(44, "auto-45-60")).toBe(0);
+    expect(makeClips(0, 44, 6, "auto-45-60")).toEqual([]);
+    expect(makeClips(0, 45, 6, "auto-45-60").map(dur)).toEqual([45]);
+  });
+
+  it("tidak menaruh klip di luar rentang terpilih", () => {
+    const clips = makeClips(30, 930, 12, "auto-45-60");
+    expect(clips.every((c) => c.start >= 30 && c.end <= 930)).toBe(true);
   });
 });
 

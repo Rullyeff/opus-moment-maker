@@ -8,7 +8,7 @@ import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
 import { pauseOtherVideos } from "@/lib/video-playback";
 import { Music2, Pause, Play, Upload, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
+import { clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, hasHardMinimum, isVariedMode, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
 
 export const Route = createFileRoute("/dashboard")({
   validateSearch: (search: Record<string, unknown>): { url?: string } =>
@@ -246,13 +246,13 @@ function Dashboard() {
               </div>
               <div className="border-t border-border pt-4">
                 <label id="clip-duration-label" className="text-sm font-medium">Durasi klip</label>
-                <p className="mt-1 text-xs text-muted-foreground">{durMode === "auto-unlimited" ? "Minimal 45 detik · Maksimum mengikuti bagian video terpilih." : `Durasi setiap klip: ${durationLabel(durMode)}.`}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{durMode === "auto-unlimited" ? "Minimal 45 detik · Maksimum mengikuti bagian video terpilih." : isVariedMode(durMode) ? `Durasi setiap klip: ${durationLabel(durMode)}, bervariasi.` : `Durasi setiap klip: ${durationLabel(durMode)}.`}</p>
                 <Select value={String(durMode)} onValueChange={(v) => { const m = clipDurationChoices.find((d) => String(d) === v); if (m) { setDurMode(m); dropZip(); } }}>
                   <SelectTrigger aria-labelledby="clip-duration-label" className="mt-2"><SelectValue /></SelectTrigger>
-                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{d === "auto" ? " (bervariasi)" : ""}</SelectItem>)}</SelectContent>
+                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{isVariedMode(d) ? " (bervariasi)" : ""}</SelectItem>)}</SelectContent>
                 </Select>
                 {src && range[1] - range[0] < shortestFor(durMode) && (
-                  <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — {durMode === "auto-unlimited" ? "pilih bagian lebih panjang untuk membuat klip." : "klip akan lebih pendek dari itu."}</p>
+                  <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — {hasHardMinimum(durMode) ? "pilih bagian lebih panjang untuk membuat klip." : "klip akan lebih pendek dari itu."}</p>
                 )}
                 {src && range[1] - range[0] >= shortestFor(durMode) && maxClipsFor(range[1] - range[0], durMode) < count && (
                   <p className="mt-2 text-xs text-muted-foreground">Bagian terpilih hanya cukup untuk {maxClipsFor(range[1] - range[0], durMode)} klip berdurasi minimal {shortestFor(durMode)} detik.</p>
@@ -296,7 +296,7 @@ function Dashboard() {
         </section>
 
         <div className="mt-5 flex justify-end">
-          <Button onClick={generate} disabled={!src || busy || duration <= 0 || (durMode === "auto-unlimited" && range[1] - range[0] < shortestFor(durMode))} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
+          <Button onClick={generate} disabled={!src || busy || duration <= 0 || maxClipsFor(range[1] - range[0], durMode) === 0} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
             {processing ? "AI sedang memotong..." : `Buat ${count} klip ${durationLabel(durMode)} dengan AI`}
           </Button>
         </div>

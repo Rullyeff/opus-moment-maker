@@ -24,27 +24,53 @@ export const maxClipCount = 50;
 // Batas mode lama; mode otomatis tanpa batas memakai minimum tersendiri.
 export const minClipDuration = 30;
 export const maxClipDuration = 60;
-export const clipDurationChoices = [30, "auto-unlimited", 60, "auto"] as const;
+export const clipDurationChoices = [30, "auto-unlimited", 60, "auto", "auto-45-60"] as const;
 export type ClipDurationMode = (typeof clipDurationChoices)[number];
 export const defaultClipDurationMode: ClipDurationMode = "auto";
 
 // Durasi yang dipakai mode "auto": selalu di dalam batas 30–60 detik.
 const autoDurations = [45, 38, 52, 60, 30, 55];
 
-export const durationLabel = (mode: ClipDurationMode) =>
-  mode === "auto-unlimited" ? "minimal 45 detik" : mode === "auto" ? `${minClipDuration}–${maxClipDuration} detik` : `${mode} detik`;
+// Batas mode "auto-45-60": variasi selalu di dalam rentang 45–60 detik.
+const rangedMinDuration = 45;
+const rangedMaxDuration = 60;
+const rangedShares = [1, 0.5, 0.8, 0.3, 0.65, 0.4];
 
-export const shortestFor = (mode: ClipDurationMode) => (mode === "auto-unlimited" ? 45 : mode === "auto" ? minClipDuration : mode);
+export const durationLabel = (mode: ClipDurationMode) =>
+  mode === "auto-unlimited"
+    ? "minimal 45 detik"
+    : mode === "auto"
+      ? `${minClipDuration}–${maxClipDuration} detik`
+      : mode === "auto-45-60"
+        ? `${rangedMinDuration}–${rangedMaxDuration} detik`
+        : `${mode} detik`;
+
+export const shortestFor = (mode: ClipDurationMode) =>
+  mode === "auto-unlimited" ? 45 : mode === "auto" ? minClipDuration : mode === "auto-45-60" ? rangedMinDuration : mode;
+
+// Mode yang tidak boleh menghasilkan klip di bawah minimumnya.
+export const hasHardMinimum = (mode: ClipDurationMode) => mode === "auto-unlimited" || mode === "auto-45-60";
+
+// Mode yang panjang klipnya berbeda-beda.
+export const isVariedMode = (mode: ClipDurationMode) => mode === "auto" || mode === "auto-45-60";
 
 // Variasi panjang untuk mode "minimal 45 detik": selalu ≥45 detik, tak pernah melebihi jatah rentang.
 const unlimitedShares = [1, 0.7, 0.9, 0.55, 0.8, 0.62];
-const durationFor = (mode: ClipDurationMode, i: number, stride: number) =>
-  mode === "auto-unlimited" ? 45 + Math.max(stride - 45, 0) * (unlimitedShares[i % unlimitedShares.length] ?? 1) : mode === "auto" ? (autoDurations[i % autoDurations.length] ?? 45) : mode;
+const durationFor = (mode: ClipDurationMode, i: number, stride: number) => {
+  if (mode === "auto-unlimited") {
+    return 45 + Math.max(stride - 45, 0) * (unlimitedShares[i % unlimitedShares.length] ?? 1);
+  }
+  if (mode === "auto-45-60") {
+    const share = rangedShares[i % rangedShares.length] ?? 0.5;
+    return rangedMinDuration + (rangedMaxDuration - rangedMinDuration) * share;
+  }
+  return mode === "auto" ? (autoDurations[i % autoDurations.length] ?? 45) : mode;
+};
 
 // Berapa klip yang muat di sebuah rentang tanpa turun di bawah batas terpendek.
 export function maxClipsFor(span: number, mode: ClipDurationMode = defaultClipDurationMode) {
   const min = shortestFor(mode);
-  if (mode === "auto-unlimited" && span < min) return 0;
+  if (hasHardMinimum(mode) && span < min) return 0;
   return Math.max(1, Math.floor(Math.max(span, 0) / min) || 1);
 }
 
@@ -58,7 +84,7 @@ export function makeClips(
 ): Clip[] {
   const wanted = Math.max(1, Math.min(maxClipCount, Math.round(count) || 1));
   const span = Math.max(end - start, 1);
-  if (mode === "auto-unlimited" && end - start < shortestFor(mode)) return [];
+  if (hasHardMinimum(mode) && end - start < shortestFor(mode)) return [];
   const n = Math.max(1, Math.min(wanted, maxClipsFor(span, mode)));
   const stride = span / n;
   const clips: Clip[] = [];
