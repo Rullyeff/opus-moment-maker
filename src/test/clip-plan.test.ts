@@ -48,10 +48,10 @@ describe("Jumlah klip yang dihasilkan", () => {
 
 describe("Durasi setiap klip", () => {
   it("menawarkan pilihan 30, 45, 60 detik dan variasi 30–60", () => {
-    expect(clipDurationChoices).toEqual([30, 45, 60, "auto", "auto-unlimited"]);
+    expect(clipDurationChoices).toEqual([30, "auto-unlimited", 60, "auto"]);
+    expect(durationLabel("auto-unlimited")).toBe("minimal 45 detik");
     expect(defaultClipDurationMode).toBe("auto");
     expect(durationLabel("auto")).toBe("30–60 detik");
-    expect(durationLabel(45)).toBe("45 detik");
   });
 
   it("memakai durasi 30–60 detik untuk setiap klip", () => {
@@ -73,7 +73,7 @@ describe("Durasi setiap klip", () => {
   });
 
   it("menutup seluruh rentang saat durasi pas dengan bagiannya", () => {
-    const clips = makeClips(0, 180, 4, 45);
+    const clips = makeClips(0, 180, 4, "auto-unlimited");
     expect(Math.min(...clips.map((c) => c.start))).toBe(0);
     expect(Math.max(...clips.map((c) => c.end))).toBe(180);
     expect(clips.every((c) => Math.abs(dur(c) - 45) < 1e-9)).toBe(true);

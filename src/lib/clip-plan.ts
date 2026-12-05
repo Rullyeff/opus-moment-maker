@@ -24,7 +24,7 @@ export const maxClipCount = 50;
 // Batas mode lama; mode otomatis tanpa batas memakai minimum tersendiri.
 export const minClipDuration = 30;
 export const maxClipDuration = 60;
-export const clipDurationChoices = [30, 45, 60, "auto", "auto-unlimited"] as const;
+export const clipDurationChoices = [30, "auto-unlimited", 60, "auto"] as const;
 export type ClipDurationMode = (typeof clipDurationChoices)[number];
 export const defaultClipDurationMode: ClipDurationMode = "auto";
 
@@ -32,7 +32,7 @@ export const defaultClipDurationMode: ClipDurationMode = "auto";
 const autoDurations = [45, 38, 52, 60, 30, 55];
 
 export const durationLabel = (mode: ClipDurationMode) =>
-  mode === "auto-unlimited" ? "45 detik–∞ (otomatis)" : mode === "auto" ? `${minClipDuration}–${maxClipDuration} detik` : `${mode} detik`;
+  mode === "auto-unlimited" ? "minimal 45 detik" : mode === "auto" ? `${minClipDuration}–${maxClipDuration} detik` : `${mode} detik`;
 
 export const shortestFor = (mode: ClipDurationMode) => (mode === "auto-unlimited" ? 45 : mode === "auto" ? minClipDuration : mode);
 
