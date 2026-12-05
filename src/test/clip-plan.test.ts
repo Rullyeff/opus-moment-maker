@@ -119,9 +119,10 @@ describe("Durasi otomatis minimal 45 detik tanpa batas maksimum", () => {
     for (const span of [1800, 36000]) {
       const clips = makeClips(30, 30 + span, 6, "auto-unlimited");
       expect(clips).toHaveLength(6);
-      expect(clips.every((c) => dur(c) === span / 6)).toBe(true);
-      expect(Math.min(...clips.map((c) => c.start))).toBe(30);
-      expect(Math.max(...clips.map((c) => c.end))).toBe(30 + span);
+      expect(clips.every((c) => dur(c) >= 45 && dur(c) <= span / 6 + 1e-9)).toBe(true);
+      expect(Math.max(...clips.map(dur))).toBeGreaterThan(60);
+      expect(new Set(clips.map((c) => Math.round(dur(c)))).size).toBeGreaterThan(1);
+      expect(clips.every((c) => c.start >= 30 && c.end <= 30 + span)).toBe(true);
     }
   });
 

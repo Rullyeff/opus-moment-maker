@@ -36,8 +36,10 @@ export const durationLabel = (mode: ClipDurationMode) =>
 
 export const shortestFor = (mode: ClipDurationMode) => (mode === "auto-unlimited" ? 45 : mode === "auto" ? minClipDuration : mode);
 
+// Variasi panjang untuk mode "minimal 45 detik": selalu ≥45 detik, tak pernah melebihi jatah rentang.
+const unlimitedShares = [1, 0.7, 0.9, 0.55, 0.8, 0.62];
 const durationFor = (mode: ClipDurationMode, i: number, stride: number) =>
-  mode === "auto-unlimited" ? stride : mode === "auto" ? (autoDurations[i % autoDurations.length] ?? 45) : mode;
+  mode === "auto-unlimited" ? 45 + Math.max(stride - 45, 0) * (unlimitedShares[i % unlimitedShares.length] ?? 1) : mode === "auto" ? (autoDurations[i % autoDurations.length] ?? 45) : mode;
 
 // Berapa klip yang muat di sebuah rentang tanpa turun di bawah batas terpendek.
 export function maxClipsFor(span: number, mode: ClipDurationMode = defaultClipDurationMode) {
