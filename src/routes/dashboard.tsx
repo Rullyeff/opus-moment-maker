@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ClipAudioPreview } from "@/components/clip-audio-preview";
 import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
 import { pauseOtherVideos } from "@/lib/video-playback";
-import { Music2, Upload, X } from "lucide-react";
+import { Music2, Pause, Play, Upload, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
 
@@ -356,6 +356,10 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const previewRef = useRef<HTMLVideoElement>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const togglePlay = () => { const v = previewRef.current; if (!v) return; if (v.paused) void v.play(); else v.pause(); };
+  const seekClip = (t: number) => { const v = previewRef.current; if (v) v.currentTime = c.start + t; setElapsed(t); };
   useEffect(() => {
     setError(null);
     const video = previewRef.current;
@@ -366,6 +370,7 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
         video.pause();
         video.currentTime = c.end;
       }
+      setElapsed(Math.min(Math.max(video.currentTime - c.start, 0), c.end - c.start));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -399,7 +404,8 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   return (
     <article className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="relative mx-auto aspect-[9/16] w-full max-w-54 overflow-hidden bg-gradient-brand">
-        {src && <video ref={previewRef} src={src} controls playsInline muted={Boolean(audioSrc)} preload="metadata"
+        {src && <video ref={previewRef} src={src} playsInline muted={Boolean(audioSrc)} preload="metadata" onClick={togglePlay}
+          onPause={() => setPlaying(false)} onPlaying={() => setPlaying(true)}
           onLoadedMetadata={(e) => { e.currentTarget.currentTime = c.start; }}
           onPlay={(e) => { pauseOtherVideos(e.currentTarget); if (e.currentTarget.currentTime < c.start || e.currentTarget.currentTime >= c.end) e.currentTarget.currentTime = c.start; }}
           onSeeked={(e) => {
@@ -407,7 +413,17 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
             if (video.currentTime < c.start) video.currentTime = c.start;
             else if (video.currentTime > c.end) video.currentTime = c.end;
           }}
-          className="absolute inset-0 size-full object-cover" />}
+          className="absolute inset-0 size-full cursor-pointer object-cover" />}
+        {src && (
+          <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/60 px-2 py-1.5 text-white">
+            <button type="button" onClick={togglePlay} aria-label={playing ? "Jeda" : "Putar"} className="shrink-0 rounded-full p-1 hover:bg-white/20">
+              {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+            </button>
+            <input type="range" min={0} max={clipDur(c)} step={0.1} value={elapsed} aria-label="Posisi klip"
+              onChange={(e) => seekClip(+e.target.value)} className="min-w-0 flex-1 accent-primary" />
+            <span className="shrink-0 text-[11px] tabular-nums">{fmt(elapsed)} / {fmt(clipDur(c))}</span>
+          </div>
+        )}
         <span className="absolute right-3 top-3 rounded-full bg-primary px-3 py-1 text-sm font-black text-primary-foreground">#{i + 1}</span>
         <span className="absolute left-3 top-3 rounded-full bg-background/80 px-3 py-1 text-sm font-bold text-primary">{c.score}/100</span>
         <span className="absolute left-3 top-11 rounded-full bg-background/80 px-2.5 py-0.5 text-xs font-bold text-foreground">Durasi {fmt(clipDur(c))}</span>
