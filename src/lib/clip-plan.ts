@@ -19,7 +19,10 @@ const scores = [87, 98, 76, 93, 81, 95];
 
 export const clipCountChoices = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50] as const;
 export const defaultClipCount = 6;
-export const maxClipCount = 50;
+export const maxClipCount = 200;
+// Nilai jumlah klip 0 = "Maksimal": sebanyak mungkin klip sepanjang bagian terpilih.
+export const maxCountChoice = 0;
+export const clipCountLabel = (n: number) => (n === maxCountChoice ? "Maksimal (hampir seluruh video)" : `${n} klip`);
 
 // Batas mode lama; mode otomatis tanpa batas memakai minimum tersendiri.
 export const minClipDuration = 30;
@@ -82,7 +85,7 @@ export function makeClips(
   count: number = defaultClipCount,
   mode: ClipDurationMode = defaultClipDurationMode,
 ): Clip[] {
-  const wanted = Math.max(1, Math.min(maxClipCount, Math.round(count) || 1));
+  const wanted = count === maxCountChoice ? maxClipCount : Math.max(1, Math.min(maxClipCount, Math.round(count) || 1));
   const span = Math.max(end - start, 1);
   if (hasHardMinimum(mode) && end - start < shortestFor(mode)) return [];
   const n = Math.max(1, Math.min(wanted, maxClipsFor(span, mode)));

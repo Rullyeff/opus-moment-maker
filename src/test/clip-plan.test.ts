@@ -11,6 +11,7 @@ import {
   minClipDuration,
   type Clip,
 } from "@/lib/clip-plan";
+import { maxCountChoice } from "@/lib/clip-plan";
 
 const dur = (c: Clip) => c.end - c.start;
 
@@ -31,13 +32,13 @@ describe("Jumlah klip yang dihasilkan", () => {
   });
 
   it("membuat sampai 50 klip", () => {
-    expect(maxClipCount).toBe(50);
+    expect(maxClipCount).toBe(200);
     expect(makeClips(0, 3000, 50)).toHaveLength(50);
     expect(makeClips(0, 3000, 20)).toHaveLength(20);
   });
 
   it("memotong ke batas maksimum saat minta lebih dari itu", () => {
-    expect(makeClips(0, 3000, 999)).toHaveLength(50);
+    expect(makeClips(0, 12000, 999)).toHaveLength(200);
   });
 
   it("membedakan judul saat jumlah klip melebihi daftar judul", () => {
@@ -158,5 +159,14 @@ describe("Durasi otomatis minimal 45 detik tanpa batas maksimum", () => {
     expect(maxClipsFor(44, "auto-unlimited")).toBe(0);
     expect(makeClips(0, 44, 6, "auto-unlimited")).toEqual([]);
     expect(makeClips(0, 45, 6, "auto-unlimited").map(dur)).toEqual([45]);
+  });
+});
+
+describe("jumlah klip maksimal", () => {
+  it("memotong hampir seluruh video dengan klip sebanyak mungkin", () => {
+    const clips = makeClips(0, 600, maxCountChoice, 60);
+    expect(clips.length).toBe(10);
+    const covered = clips.reduce((t, c) => t + (c.end - c.start), 0);
+    expect(covered).toBeGreaterThanOrEqual(590);
   });
 });

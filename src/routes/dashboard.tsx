@@ -8,7 +8,7 @@ import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
 import { pauseOtherVideos } from "@/lib/video-playback";
 import { Music2, Pause, Play, Upload, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, hasHardMinimum, isVariedMode, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
+import { clipCountLabel, maxCountChoice, clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, hasHardMinimum, isVariedMode, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
 
 export const Route = createFileRoute("/dashboard")({
   validateSearch: (search: Record<string, unknown>): { url?: string } =>
@@ -241,7 +241,7 @@ function Dashboard() {
                 <p className="mt-1 text-xs text-muted-foreground">Berapa video yang dibuat AI dari bagian terpilih.</p>
                 <Select value={String(count)} onValueChange={(v) => { const n = Number(v); if (Number.isFinite(n)) setCount(n); }}>
                   <SelectTrigger aria-labelledby="clip-count-label" className="mt-2"><SelectValue /></SelectTrigger>
-                  <SelectContent>{clipCountChoices.map((n) => <SelectItem key={n} value={String(n)}>{n} klip</SelectItem>)}</SelectContent>
+                  <SelectContent>{[maxCountChoice, ...clipCountChoices].map((n) => <SelectItem key={n} value={String(n)}>{clipCountLabel(n)}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="border-t border-border pt-4">
@@ -254,7 +254,7 @@ function Dashboard() {
                 {src && range[1] - range[0] < shortestFor(durMode) && (
                   <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — {hasHardMinimum(durMode) ? "pilih bagian lebih panjang untuk membuat klip." : "klip akan lebih pendek dari itu."}</p>
                 )}
-                {src && range[1] - range[0] >= shortestFor(durMode) && maxClipsFor(range[1] - range[0], durMode) < count && (
+                {src && range[1] - range[0] >= shortestFor(durMode) && count !== maxCountChoice && maxClipsFor(range[1] - range[0], durMode) < count && (
                   <p className="mt-2 text-xs text-muted-foreground">Bagian terpilih hanya cukup untuk {maxClipsFor(range[1] - range[0], durMode)} klip berdurasi minimal {shortestFor(durMode)} detik.</p>
                 )}
               </div>
@@ -297,7 +297,7 @@ function Dashboard() {
 
         <div className="mt-5 flex justify-end">
           <Button onClick={generate} disabled={!src || busy || duration <= 0 || maxClipsFor(range[1] - range[0], durMode) === 0} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
-            {processing ? "AI sedang memotong..." : `Buat ${count} klip ${durationLabel(durMode)} dengan AI`}
+            {processing ? "AI sedang memotong..." : `Buat ${count === maxCountChoice ? Math.min(maxClipsFor(range[1] - range[0], durMode), 200) : count} klip ${durationLabel(durMode)} dengan AI`}
           </Button>
         </div>
 
