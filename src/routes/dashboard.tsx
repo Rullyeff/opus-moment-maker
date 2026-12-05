@@ -1,0 +1,438 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { exportClip } from "@/lib/clip-export";
+import { blobKey, buildClipZip, clipFileName, deliverFile, freshBlob, putBlob, zipFileName, type RenderedMap } from "@/lib/clip-batch";
+import { Button } from "@/components/ui/button";
+import { ClipAudioPreview } from "@/components/clip-audio-preview";
+import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
+import { pauseOtherVideos } from "@/lib/video-playback";
+import { Music2, Upload, X } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
+
+export const Route = createFileRoute("/dashboard")({
+  validateSearch: (search: Record<string, unknown>): { url?: string } =>
+    typeof search["url"] === "string" && search["url"] ? { url: search["url"] } : {},
+  head: () => ({
+    meta: [
+      { title: "Dashboard klip — ClipNova" },
+      { name: "description", content: "Unggah video, potong durasinya, dan lihat klip viral hasil AI." },
+      { property: "og:title", content: "Dashboard klip — ClipNova" },
+      { property: "og:description", content: "Unggah video, potong durasinya, dan lihat klip viral hasil AI." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: Dashboard,
+});
+
+const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+// Durasi klip = selisih waktu potong yang benar-benar dipakai saat mengekspor.
+const clipDur = (c: Clip) => Math.max(0, c.end - c.start);
+
+// One encoder at a time: long source videos crash the tab with parallel exports.
+const BATCH_PARALLEL = 1;
+
+type Batch = { done: number; total: number; pct: number };
+
+function Dashboard() {
+  const { url } = Route.useSearch();
+  const [src, setSrc] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [duration, setDuration] = useState(0);
+  const [range, setRange] = useState<[number, number]>([0, 0]);
+  const [count, setCount] = useState(defaultClipCount);
+  const [durMode, setDurMode] = useState<ClipDurationMode>(defaultClipDurationMode);
+  const [clips, setClips] = useState<Clip[]>(() => (url ? makeClips(0, 180, defaultClipCount) : []));
+  const [processing, setProcessing] = useState(false);
+  const [rendered, setRendered] = useState<RenderedMap>({});
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const [zipBlob, setZipBlob] = useState<Blob | null>(null);
+  const [batchNote, setBatchNote] = useState<string | null>(null);
+  const [audio, setAudio] = useState<{ src: string; name: string } | null>(null);
+  const [audioMode, setAudioMode] = useState<ClipAudioMode>("loop");
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [activeExports, setActiveExports] = useState(0);
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const busy = batch !== null || activeExports > 0 || audioLoading || processing;
+  const audioSrc = audio?.src ?? null;
+
+  useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
+  useEffect(() => () => { if (audioSrc) URL.revokeObjectURL(audioSrc); }, [audioSrc]);
+
+  const base = name.replace(/\.[^.]+$/, "") || "klip";
+  const keyFor = (i: number) => { const c = clips[i]; return c ? blobKey(c, src, audioSrc, audioMode) : null; };
+  const storeBlob = (i: number, b: Blob | null) => setRendered((m) => putBlob(m, i, b, keyFor));
+  const dropZip = () => { setZipBlob(null); setBatchNote(null); };
+  const changeAudio = async (file: File | undefined) => {
+    if (!file || busy) return;
+    setAudioLoading(true);
+    setAudioError(null);
+    try {
+      await decodeUploadedAudio(await file.arrayBuffer());
+      pauseOtherVideos();
+      setAudio({ src: URL.createObjectURL(file), name: file.name });
+      setRendered({});
+      dropZip();
+    } catch (error) {
+      setAudioError(error instanceof Error ? error.message : "Audio gagal diunggah.");
+    } finally {
+      setAudioLoading(false);
+      if (audioInputRef.current) audioInputRef.current.value = "";
+    }
+  };
+  const removeAudio = () => {
+    pauseOtherVideos();
+    setAudio(null);
+    setAudioError(null);
+    setRendered({});
+    dropZip();
+  };
+
+  const onFile = (f: File | undefined) => {
+    if (!f) return;
+    videoRef.current?.pause();
+    setAudio(null);
+    setAudioError(null);
+    setSrc(URL.createObjectURL(f));
+    setName(f.name);
+    setDuration(0);
+    setRange([0, 0]);
+    setClips([]);
+    setRendered({});
+    setBatch(null);
+    dropZip();
+  };
+
+  const generate = () => {
+    setProcessing(true);
+    setRendered({});
+    setBatch(null);
+    dropZip();
+    setTimeout(() => { setClips(makeClips(range[0], range[1], count, durMode)); setProcessing(false); }, 1500);
+  };
+
+  const downloadAll = async () => {
+    if (!src || batch) return;
+    setZipBlob(null);
+    setBatchNote(null);
+    const total = clips.length;
+    const slots: ({ name: string; blob: Blob } | null)[] = new Array(total).fill(null);
+    const failed: number[] = [];
+    const failureMessages = new Set<string>();
+    const pcts = new Map<number, number>();
+    let done = 0;
+    const report = () => {
+      let sum = 0; pcts.forEach((v) => { sum += v; });
+      setBatch({ done, total, pct: Math.min(0.999, sum) });
+    };
+    report();
+    const queue: number[] = [];
+    for (let i = 0; i < total; i++) {
+      const c = clips[i];
+      if (!c) continue;
+      const cached = freshBlob(rendered, i, c, src, audioSrc, audioMode);
+      if (cached) { slots[i] = { name: clipFileName(c, i, cached.type), blob: cached }; done += 1; }
+      else queue.push(i);
+    }
+    report();
+    // Bound simultaneous encoders to avoid exhausting device memory.
+    const worker = async () => {
+      for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
+        const c = clips[i];
+        if (!c) continue;
+        pcts.set(i, 0);
+        try {
+          const result = await exportClip(src, c.start, c.end, (p) => { pcts.set(i, p); report(); }, audioSrc, audioMode);
+          const b = result.blob;
+          storeBlob(i, b);
+          slots[i] = { name: clipFileName(c, i, b.type), blob: b };
+        } catch (error) {
+          failed.push(i + 1);
+          failureMessages.add(error instanceof Error ? error.message : "Gagal membuat klip. Coba browser Chrome atau Edge.");
+        }
+        pcts.delete(i);
+        done += 1;
+        report();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(BATCH_PARALLEL, queue.length) }, worker));
+    failed.sort((x, y) => x - y);
+    const files = slots.filter((f): f is { name: string; blob: Blob } => f !== null);
+    if (!files.length) {
+      setBatch(null);
+      setBatchNote([...failureMessages].join(" ") || "Gagal membuat klip. Coba browser Chrome atau Edge.");
+      return;
+    }
+    try {
+      const zip = await buildClipZip(files);
+      setZipBlob(zip);
+      // Save immediately; the button stays to save it again.
+      await deliverFile(zip, zipFileName(base));
+      const notes: string[] = [];
+      if (failed.length) notes.push(`${failed.length} klip gagal dibuat: nomor ${failed.join(", ")}. Sisanya ada di file zip.`);
+      notes.push(...failureMessages);
+      setBatchNote(notes.length ? notes.join(" ") : null);
+    } catch {
+      setBatchNote("File ZIP gagal dibuat. Klip yang selesai tetap bisa disimpan satu per satu.");
+    } finally {
+      setBatch(null);
+    }
+  };
+
+  const batchLabel = batch ? `Membuat klip… ${batch.done} dari ${batch.total} selesai` : "";
+  const batchPct = batch && batch.total ? Math.round(((batch.done + batch.pct) / batch.total) * 100) : 0;
+
+  return (
+    <div className="min-h-screen bg-background text-foreground">
+      <header className="border-b border-border">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
+          <Link to="/" className="text-xl font-extrabold tracking-tight">Clip<span className="text-primary">Nova</span></Link>
+          <span className="text-sm text-muted-foreground">Dashboard</span>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-5 py-10">
+        <h1 className="text-3xl font-extrabold md:text-4xl">Buat klip dari video Anda</h1>
+        {url && <p className="mt-2 truncate text-sm text-muted-foreground">Link: {url}</p>}
+
+        <section className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="rounded-2xl border border-border bg-card p-5">
+            {src ? (
+              <video ref={videoRef} src={src} controls muted={Boolean(audioSrc)} className="aspect-video w-full rounded-xl bg-black"
+                onPlay={(e) => pauseOtherVideos(e.currentTarget)}
+                onLoadedMetadata={(e) => { const d = e.currentTarget.duration; setDuration(d); setRange([0, d]); }} />
+            ) : (
+              <label className="grid aspect-video cursor-pointer place-items-center rounded-xl border-2 border-dashed border-border bg-muted text-center hover:border-primary">
+                <input type="file" accept="video/*" className="sr-only" aria-label="Unggah video"
+                  onChange={(e) => onFile(e.target.files?.[0])} />
+                <span><span className="block text-lg font-semibold">Unggah video dari perangkat</span>
+                  <span className="text-sm text-muted-foreground">MP4, MOV, WEBM — diputar langsung di browser</span></span>
+              </label>
+            )}
+            {src && (
+              <label className="mt-3 inline-block cursor-pointer text-sm text-primary underline">
+                <input type="file" accept="video/*" disabled={busy} className="sr-only" onChange={(e) => onFile(e.target.files?.[0])} />
+                Ganti video ({name})
+              </label>
+            )}
+          </div>
+
+          <aside className="rounded-2xl border border-border bg-card p-5">
+            <h2 className="text-lg font-bold">Potong durasi</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Pilih bagian video yang ingin diproses AI.</p>
+            <div className="mt-5 space-y-4 text-sm">
+              <label className="block">Mulai: <b>{fmt(range[0])}</b>
+                <input type="range" min={0} max={duration || 1} step={0.1} value={range[0]} disabled={!src}
+                  className="mt-2 w-full accent-primary"
+                  onChange={(e) => { const v = Math.min(+e.target.value, range[1] - 1); setRange([v, range[1]]); if (videoRef.current) videoRef.current.currentTime = v; }} />
+              </label>
+              <label className="block">Selesai: <b>{fmt(range[1])}</b>
+                <input type="range" min={0} max={duration || 1} step={0.1} value={range[1]} disabled={!src}
+                  className="mt-2 w-full accent-primary"
+                  onChange={(e) => { const v = Math.max(+e.target.value, range[0] + 1); setRange([range[0], v]); if (videoRef.current) videoRef.current.currentTime = v; }} />
+              </label>
+              <p className="text-muted-foreground">Durasi terpilih: {fmt(range[1] - range[0])}</p>
+              <div className="border-t border-border pt-4">
+                <label id="clip-count-label" className="text-sm font-medium">Jumlah klip</label>
+                <p className="mt-1 text-xs text-muted-foreground">Berapa video yang dibuat AI dari bagian terpilih.</p>
+                <Select value={String(count)} onValueChange={(v) => { const n = Number(v); if (Number.isFinite(n)) setCount(n); }}>
+                  <SelectTrigger aria-labelledby="clip-count-label" className="mt-2"><SelectValue /></SelectTrigger>
+                  <SelectContent>{clipCountChoices.map((n) => <SelectItem key={n} value={String(n)}>{n} klip</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="border-t border-border pt-4">
+                <label id="clip-duration-label" className="text-sm font-medium">Durasi klip</label>
+                <p className="mt-1 text-xs text-muted-foreground">{durMode === "auto-unlimited" ? "Minimal 45 detik · Maksimum mengikuti bagian video terpilih." : `Durasi setiap klip: ${durationLabel(durMode)}.`}</p>
+                <Select value={String(durMode)} onValueChange={(v) => { const m = clipDurationChoices.find((d) => String(d) === v); if (m) { setDurMode(m); dropZip(); } }}>
+                  <SelectTrigger aria-labelledby="clip-duration-label" className="mt-2"><SelectValue /></SelectTrigger>
+                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{d === "auto" ? " (bervariasi)" : ""}</SelectItem>)}</SelectContent>
+                </Select>
+                {src && range[1] - range[0] < shortestFor(durMode) && (
+                  <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — {durMode === "auto-unlimited" ? "pilih bagian lebih panjang untuk membuat klip." : "klip akan lebih pendek dari itu."}</p>
+                )}
+                {src && range[1] - range[0] >= shortestFor(durMode) && maxClipsFor(range[1] - range[0], durMode) < count && (
+                  <p className="mt-2 text-xs text-muted-foreground">Bagian terpilih hanya cukup untuk {maxClipsFor(range[1] - range[0], durMode)} klip berdurasi minimal {shortestFor(durMode)} detik.</p>
+                )}
+              </div>
+            </div>
+          </aside>
+        </section>
+
+        <section aria-labelledby="clip-audio-heading" className="mt-6 border-y border-border py-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <Music2 className="size-5 shrink-0 text-primary" />
+              <div className="min-w-0">
+                <h2 id="clip-audio-heading" className="font-semibold">Audio klip</h2>
+                <p className="break-all text-sm text-muted-foreground">{audio ? audio.name : "Suara asli video"}</p>
+                {audio && <p className="text-xs text-muted-foreground">{audioMode === "loop" ? "Musik berulang · Mulai dari awal setiap klip" : "Audio lengkap · Mengikuti waktu video"}</p>}
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <input ref={audioInputRef} type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac" aria-label="Unggah audio" className="sr-only" disabled={busy} onChange={(e) => { void changeAudio(e.target.files?.[0]); }} />
+              <Button variant="outline" disabled={busy} onClick={() => audioInputRef.current?.click()}><Upload />{audioLoading ? "Memeriksa audio…" : audio ? "Ganti audio" : "Unggah audio"}</Button>
+              {audio && <Button variant="ghost" size="icon" disabled={busy} onClick={removeAudio} aria-label="Hapus audio" title="Hapus audio"><X /></Button>}
+            </div>
+          </div>
+          {audioSrc && <div className="mt-3 max-w-lg space-y-3">
+            <Select value={audioMode} disabled={busy} onValueChange={(value) => {
+              if (value !== "loop" && value !== "timeline") return;
+              document.querySelectorAll("video").forEach((video) => video.pause());
+              setAudioMode(value); setRendered({}); dropZip();
+            }}>
+              <SelectTrigger aria-label="Pola audio"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="loop">Musik berulang</SelectItem>
+                <SelectItem value="timeline">Audio lengkap mengikuti video</SelectItem>
+              </SelectContent>
+            </Select>
+            <ClipAudioPreview key={`${src}:${audioSrc}:${audioMode}`} src={audioSrc} videoRef={videoRef} mode={audioMode} />
+          </div>}
+          {audioError && <p role="alert" className="mt-3 text-sm text-destructive">{audioError}</p>}
+        </section>
+
+        <div className="mt-5 flex justify-end">
+          <Button onClick={generate} disabled={!src || busy || duration <= 0 || (durMode === "auto-unlimited" && range[1] - range[0] < shortestFor(durMode))} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
+            {processing ? "AI sedang memotong..." : `Buat ${count} klip ${durationLabel(durMode)} dengan AI`}
+          </Button>
+        </div>
+
+        {clips.length > 0 && (
+          <section className="mt-12">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-bold">{clips.length} klip siap viral</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Diurutkan dari yang paling berpotensi viral.</p>
+                <p className="mt-1 text-sm text-muted-foreground">Total durasi semua klip: <b className="font-semibold text-foreground">{fmt(clips.reduce((sum, c) => sum + clipDur(c), 0))}</b></p>
+              </div>
+              <div className="shrink-0">
+                {zipBlob ? (
+                  <Button onClick={() => deliverFile(zipBlob, zipFileName(base))} size="lg">
+                    Simpan semua klip ({clips.length})
+                  </Button>
+                ) : (
+                  <Button onClick={downloadAll} disabled={!src || batch !== null || audioLoading || processing} size="lg" variant="secondary">
+                    {batch ? batchLabel : `Unduh semua klip (${clips.length})`}
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {batch && (
+              <div className="mt-4">
+                <div className="h-2 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full bg-primary transition-[width]" style={{ width: `${batchPct}%` }} />
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {batchLabel} — {batchPct}% selesai.
+                </p>
+              </div>
+            )}
+            {!src && <p className="mt-3 text-sm text-muted-foreground">Unggah video di atas dulu agar semua klip bisa dibuat dan diunduh.</p>}
+            {batchNote && <p className="mt-3 text-sm text-destructive">{batchNote}</p>}
+
+            <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {clips.map((c, i) => (
+                <ClipCard key={`${i}:${src}:${audioSrc}:${audioMode}`} audioMode={audioMode} clip={c} index={i} src={src} audioSrc={audioSrc} downloadBlocked={audioLoading || processing}
+                  onBusy={(value) => setActiveExports((n) => Math.max(0, n + (value ? 1 : -1)))}
+                  blob={freshBlob(rendered, i, c, src, audioSrc, audioMode)}
+                  onBlob={(b) => storeBlob(i, b)} />
+              ))}
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audioMode, downloadBlocked, onBusy }: { audioMode: ClipAudioMode; clip: Clip; index: number; src: string | null; blob: Blob | null; onBlob: (b: Blob | null) => void; audioSrc: string | null; downloadBlocked: boolean; onBusy: (value: boolean) => void }) {
+  const [progress, setProgress] = useState<number | null>(null);
+  const [queued, setQueued] = useState(false);
+  const pendingRef = useRef(false);
+  const [error, setError] = useState<string | null>(null);
+  const previewRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    setError(null);
+    const video = previewRef.current;
+    if (!video) return;
+    let frame = 0;
+    const tick = () => {
+      if (!video.paused && video.currentTime >= c.end) {
+        video.pause();
+        video.currentTime = c.end;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [c.start, c.end, src]);
+
+  const render = async () => {
+    if (!src || pendingRef.current || downloadBlocked) return;
+    pendingRef.current = true;
+    setQueued(true);
+    onBusy(true);
+    setError(null);
+    onBlob(null);
+    try {
+      const result = await exportClip(src, c.start, c.end, setProgress, audioSrc, audioMode, () => {
+        setQueued(false);
+        setProgress(0);
+      });
+      onBlob(result.blob);
+      await deliverFile(result.blob, clipFileName(c, i, result.blob.type));
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Gagal membuat klip. Coba browser Chrome atau Edge terbaru.");
+    } finally {
+      setProgress(null);
+      setQueued(false);
+      pendingRef.current = false;
+      onBusy(false);
+    }
+  };
+
+  return (
+    <article className="overflow-hidden rounded-2xl border border-border bg-card">
+      <div className="relative mx-auto aspect-[9/16] w-full max-w-54 overflow-hidden bg-gradient-brand">
+        {src && <video ref={previewRef} src={src} controls playsInline muted={Boolean(audioSrc)} preload="metadata"
+          onLoadedMetadata={(e) => { e.currentTarget.currentTime = c.start; }}
+          onPlay={(e) => { pauseOtherVideos(e.currentTarget); if (e.currentTarget.currentTime < c.start || e.currentTarget.currentTime >= c.end) e.currentTarget.currentTime = c.start; }}
+          onSeeked={(e) => {
+            const video = e.currentTarget;
+            if (video.currentTime < c.start) video.currentTime = c.start;
+            else if (video.currentTime > c.end) video.currentTime = c.end;
+          }}
+          className="absolute inset-0 size-full object-cover" />}
+        <span className="absolute right-3 top-3 rounded-full bg-primary px-3 py-1 text-sm font-black text-primary-foreground">#{i + 1}</span>
+        <span className="absolute left-3 top-3 rounded-full bg-background/80 px-3 py-1 text-sm font-bold text-primary">{c.score}/100</span>
+        <span className="absolute left-3 top-11 rounded-full bg-background/80 px-2.5 py-0.5 text-xs font-bold text-foreground">Durasi {fmt(clipDur(c))}</span>
+      </div>
+      <div className="p-4">
+        {audioSrc && <div className="mb-3"><ClipAudioPreview src={audioSrc} videoRef={previewRef} start={c.start} mode={audioMode} /></div>}
+        <p className="text-xs uppercase tracking-widest text-primary">{c.topic}</p>
+        <h3 className="mt-1 font-bold">{c.title}</h3>
+        <p className="mt-1 text-xs text-muted-foreground">{fmt(c.start)} – {fmt(c.end)}<span className="ml-1 font-semibold text-foreground">· Durasi {fmt(clipDur(c))}</span></p>
+        {progress !== null && (
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${progress * 100}%` }} /></div>
+        )}
+        {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+        <div className="mt-3 flex gap-2">
+          {blob ? (
+            <Button onClick={() => deliverFile(blob, clipFileName(c, i, blob.type))}
+              className="min-w-0 flex-1">Simpan file</Button>
+          ) : (
+            <Button onClick={render} disabled={!src || downloadBlocked || queued || progress !== null}
+              className="min-w-0 flex-1">
+              {queued ? "Dalam antrean…" : progress !== null ? `Membuat ${Math.round(progress * 100)}%` : src ? "Unduh klip" : "Unggah video dulu"}
+            </Button>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}

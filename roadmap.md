@@ -1,0 +1,37 @@
+# Perbaiki hook dan hasil unduhan
+
+- [x] Hapus fitur hook: tidak ada lagi teks hook di pratinjau, kartu klip, maupun hasil unduhan.
+
+- [x] Perbarui judul bawaan agar mengundang rasa penasaran dengan bahasa santun bernuansa Islami; 32 tes lulus dan unduhan uji memakai judul klip yang tampil.
+
+- [x] Tambahkan pilihan otomatis minimal 45 detik tanpa batas maksimum tetap; 32 tes lulus dan video uji 180 detik menghasilkan dua klip 90 detik, termasuk pemeriksaan tampilan ponsel.
+
+- [x] Samakan nama file hasil unduhan dengan judul klip; unduhan tunggal dan isi ZIP memakai judul yang sama.
+
+- [x] Izinkan klik unduh beberapa klip beruntun melalui antrean bersama dan simpan otomatis; dua unduhan tunggal dan ZIP berhasil diklik tanpa menunggu dan tersimpan tanpa error.
+
+- [x] Pulihkan konfigurasi audio sumber yang hilang melalui decoder browser; verifikasi unduhan tunggal dan ZIP tetap bersuara dengan waktu awal gambar/audio 0.
+- [x] Periksa penghapusan audio menghentikan semua pemutar, menghapus audio pengganti, mengaktifkan suara asli, dan unduhan berisi nada asli 440 Hz bukan audio pengganti 660 Hz.
+
+- [x] Ulangi dan perbaiki ketidaksinkronan suara/gambar: audio berhenti saat buffering, mengikuti seek, dan diputar bersama video.
+- [x] Verifikasi waktu awal gambar/audio 0 pada hasil unduhan dan nada 880 Hz dari bagian sumber yang benar; unduhan tunggal dan ZIP berhasil, 57 tes lulus.
+- [x] Tambahkan mode audio mengikuti waktu video untuk menghindari bagian suara yang salah, tanpa mengubah mode musik berulang; cache menyertakan mode audio.
+
+- [x] Tambahkan pemulihan “Decoding error” dengan percobaan ulang decoder software; unduhan tunggal dan ZIP dengan audio pengganti lulus uji kegagalan terkontrol.
+
+- [x] Pindahkan hook ke bawah dengan ukuran kecil yang sama pada pratinjau dan unduhan.
+- [x] Periksa format, gambar, suara, durasi, dan kelancaran video unduhan; perbaiki alur tunggal dan ZIP.
+- [x] Uji hasil video dan tampilan desktop maupun ponsel.
+- [x] Perbaiki penolakan klip saat audio sumber tidak didukung; simpan video tanpa suara dengan pemberitahuan.
+- [x] Uji unduhan tunggal dan batch untuk audio AAC, AC-3, dan video tanpa suara.
+- [x] Pertahankan suara AC-3/E-AC-3 dalam unduhan, bukan membuang trek audio.
+- [x] Verifikasi suara pada file klip tunggal dan ZIP serta jalankan tes regresi.
+- [x] Ulangi penolakan audio dengan DTS dan tambahkan decoder tanpa membuang suara.
+- [x] Uji klip tunggal, ZIP baru, dan ZIP campuran cache; verifikasi AAC bersuara dan 39 tes lulus.
+- [ ] Konfirmasi penyebab pada video asli pengguna — menunggu video sumber yang belum diberikan.
+- [x] Tambahkan unggahan audio pengganti dengan pratinjau dan penghapusan audio.
+- [x] Sertakan audio pengganti dalam ekspor satuan dan ZIP, serta batalkan cache ketika audio berubah.
+- [x] Uji unggahan, pratinjau, suara pada hasil unduhan, dan ekspor paralel; 46 tes lulus.
+- [x] Ulangi kegagalan decoder pada tombol unduh dan verifikasi file tunggal serta ZIP berhasil disimpan setelah pemulihan.
+- [ ] Periksa ketidaksempurnaan hasil pengguna — menunggu video sumber atau contoh hasil bermasalah.
+- [x] Tampilkan durasi setiap klip pada kartu dan total durasi semua klip; 72 tes lulus dan pratinjau menampilkan "Durasi 0:30" tanpa menutupi tombol.
