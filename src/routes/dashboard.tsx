@@ -356,6 +356,16 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const previewRef = useRef<HTMLVideoElement>(null);
+  // Each mounted preview seeks and decodes the source; 30+ at once starves the clip encoder.
+  const cardRef = useRef<HTMLElement>(null);
+  const [nearView, setNearView] = useState(false);
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setNearView(Boolean(e?.isIntersecting)), { rootMargin: "300px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
   const togglePlay = () => { const v = previewRef.current; if (!v) return; if (v.paused) void v.play(); else v.pause(); };
@@ -375,7 +385,7 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [c.start, c.end, src]);
+  }, [c.start, c.end, src, nearView]);
 
   const render = async () => {
     if (!src || pendingRef.current || downloadBlocked) return;
@@ -402,9 +412,9 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   };
 
   return (
-    <article className="overflow-hidden rounded-2xl border border-border bg-card">
+    <article ref={cardRef} className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="relative mx-auto aspect-[9/16] w-full max-w-54 overflow-hidden bg-gradient-brand">
-        {src && <video ref={previewRef} src={src} playsInline muted={Boolean(audioSrc)} preload="metadata" onClick={togglePlay}
+        {src && nearView && <video ref={previewRef} src={src} playsInline muted={Boolean(audioSrc)} preload="metadata" onClick={togglePlay}
           onPause={() => setPlaying(false)} onPlaying={() => setPlaying(true)}
           onLoadedMetadata={(e) => { e.currentTarget.currentTime = c.start; }}
           onPlay={(e) => { pauseOtherVideos(e.currentTarget); if (e.currentTarget.currentTime < c.start || e.currentTarget.currentTime >= c.end) e.currentTarget.currentTime = c.start; }}
@@ -444,7 +454,7 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
           ) : (
             <Button onClick={render} disabled={!src || downloadBlocked || queued || progress !== null}
               className="min-w-0 flex-1">
-              {queued ? "Dalam antrean…" : progress !== null ? `Membuat ${Math.round(progress * 100)}%` : src ? "Unduh klip" : "Unggah video dulu"}
+              {queued ? "Dalam antrean…" : progress !== null ? (progress < 0.01 ? "Menyiapkan…" : `Membuat ${Math.round(progress * 100)}%`) : src ? "Unduh klip" : "Unggah video dulu"}
             </Button>
           )}
         </div>
