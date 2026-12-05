@@ -88,6 +88,9 @@ export function makeClips(
   const wanted = count === maxCountChoice ? maxClipCount : Math.max(1, Math.min(maxClipCount, Math.round(count) || 1));
   const span = Math.max(end - start, 1);
   if (hasHardMinimum(mode) && end - start < shortestFor(mode)) return [];
+  if (count === maxCountChoice && (isVariedMode(mode) || mode === "auto-unlimited")) {
+    return planBackToBack(start, end, mode);
+  }
   const n = Math.max(1, Math.min(wanted, maxClipsFor(span, mode)));
   const stride = span / n;
   const clips: Clip[] = [];
@@ -104,6 +107,32 @@ export function makeClips(
       start: s,
       end: s + dur,
     });
+  }
+  return clips.sort((a, b) => b.score - a.score);
+}
+
+const makeClip = (i: number, s: number, dur: number): Clip => {
+  const k = i % titles.length;
+  const cycle = Math.floor(i / titles.length);
+  const [title, topic] = titles[k] ?? ["Klip baru", "Cerita"];
+  return { title: cycle === 0 ? title : `${title} bagian ${cycle + 1}`, topic, score: Math.max(60, (scores[k] ?? 70) - cycle * 2), start: s, end: s + dur };
+};
+
+// "Maksimal" in varied modes: lay clips back-to-back with varied lengths so durations
+// stay varied instead of collapsing to the shortest length that maximises the count.
+const maxModeStride = 75;
+function planBackToBack(start: number, end: number, mode: ClipDurationMode): Clip[] {
+  const min = shortestFor(mode);
+  const clips: Clip[] = [];
+  let t = start;
+  for (let i = 0; i < maxClipCount && end - t >= min; i++) {
+    const remaining = end - t;
+    const want = durationFor(mode, i, maxModeStride);
+    // Absorb a leftover shorter than the minimum into this clip when it is the last.
+    const cap = mode === "auto-unlimited" ? Infinity : maxClipDuration;
+    const dur = Math.min(remaining - want < min ? remaining : want, cap);
+    clips.push(makeClip(i, t, dur));
+    t += dur;
   }
   return clips.sort((a, b) => b.score - a.score);
 }

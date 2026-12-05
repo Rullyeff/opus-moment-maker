@@ -170,3 +170,15 @@ describe("jumlah klip maksimal", () => {
     expect(covered).toBeGreaterThanOrEqual(590);
   });
 });
+
+describe("jumlah klip maksimal dengan durasi bervariasi", () => {
+  for (const [mode, lo, hi] of [["auto-45-60", 45, 60], ["auto", 30, 60], ["auto-unlimited", 45, Infinity]] as const) {
+    it(`${mode}: durasi tetap bervariasi dan menutup hampir seluruh video`, () => {
+      const clips = makeClips(0, 1620, maxCountChoice, mode);
+      const durs = clips.map((c) => Math.round(c.end - c.start));
+      expect(new Set(durs).size).toBeGreaterThan(2);
+      for (const d of durs) { expect(d).toBeGreaterThanOrEqual(lo); expect(d).toBeLessThanOrEqual(hi); }
+      expect(durs.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1620 - 60);
+    });
+  }
+});
