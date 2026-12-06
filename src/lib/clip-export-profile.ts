@@ -1,4 +1,4 @@
-export const clipRendererVersion = 10;
+export const clipRendererVersion = 11;
 
 export function clipExportProfile(hasAvc: boolean) {
   return hasAvc

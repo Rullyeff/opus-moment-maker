@@ -362,6 +362,10 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   useEffect(() => {
     const el = cardRef.current;
     if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNearView(true);
+      return;
+    }
     const io = new IntersectionObserver(([e]) => setNearView(Boolean(e?.isIntersecting)), { rootMargin: "300px" });
     io.observe(el);
     return () => io.disconnect();

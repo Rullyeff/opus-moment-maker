@@ -35,3 +35,4 @@
 - [x] Ulangi kegagalan decoder pada tombol unduh dan verifikasi file tunggal serta ZIP berhasil disimpan setelah pemulihan.
 - [ ] Periksa ketidaksempurnaan hasil pengguna — menunggu video sumber atau contoh hasil bermasalah.
 - [x] Tampilkan durasi setiap klip pada kartu dan total durasi semua klip; 72 tes lulus dan pratinjau menampilkan "Durasi 0:30" tanpa menutupi tombol.
+- [x] Pulihkan “Encoding error (Unexpected frame format)” dengan encoder software baru; 82 tes lulus, unduhan tunggal dan ZIP sama-sama berhasil setelah error disimulasikan, dan MP4 30 detik tetap bersuara. Video asli pengguna belum diuji karena belum diunggah.

@@ -148,6 +148,24 @@ describe("Source audio preservation in shared clip export", () => {
     expect(mocks.replaceAudio).not.toHaveBeenCalled();
   });
 
+  it("retries an unexpected frame format with a fresh software encoder", async () => {
+    mocks.execute.mockRejectedValueOnce(new Error("Encoding error. (Unexpected frame format.)")).mockResolvedValueOnce(undefined);
+    const progress = vi.fn();
+    await expect(exportClip("blob:unusual-frame", 10, 15, progress)).resolves.toHaveProperty("audioDropped", false);
+    expect(mocks.init).toHaveBeenCalledTimes(2);
+    expect(mocks.init).toHaveBeenNthCalledWith(1, expect.objectContaining({ video: expect.objectContaining({ hardwareAcceleration: "no-preference" }) }));
+    expect(mocks.init).toHaveBeenNthCalledWith(2, expect.objectContaining({ video: expect.objectContaining({ hardwareAcceleration: "prefer-software" }) }));
+    expect(mocks.dispose).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(1);
+  });
+
+  it("does not save a damaged clip when the software encoder also rejects the frame format", async () => {
+    mocks.execute.mockRejectedValue(new Error("Encoding error. (Unexpected frame format.)"));
+    await expect(exportClip("blob:unsupported-frame", 0, 5, vi.fn())).rejects.toThrow("Format gambar video ini tidak cocok");
+    expect(mocks.execute).toHaveBeenCalledTimes(2);
+    expect(mocks.dispose).toHaveBeenCalledTimes(2);
+  });
+
   it("preserves the decoding failure if cancellation also fails", async () => {
     mocks.execute.mockRejectedValueOnce(new Error("Decoding error")).mockResolvedValueOnce(undefined);
     mocks.cancel.mockRejectedValue(new Error("Already closed"));
