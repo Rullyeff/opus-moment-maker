@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { ClipAudioPreview } from "@/components/clip-audio-preview";
 import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
 import { pauseOtherVideos } from "@/lib/video-playback";
+import { alignClipsToPauses, scanClipPauses } from "@/lib/clip-pauses";
 import { Music2, Pause, Play, Upload, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { clipCountLabel, maxCountChoice, clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, hasHardMinimum, isVariedMode, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
@@ -46,6 +47,8 @@ function Dashboard() {
   const [durMode, setDurMode] = useState<ClipDurationMode>(defaultClipDurationMode);
   const [clips, setClips] = useState<Clip[]>(() => (url ? makeClips(0, 180, defaultClipCount) : []));
   const [processing, setProcessing] = useState(false);
+  const [pauseProgress, setPauseProgress] = useState(0);
+  const [pauseNote, setPauseNote] = useState<string | null>(null);
   const [rendered, setRendered] = useState<RenderedMap>({});
   const [batch, setBatch] = useState<Batch | null>(null);
   const [zipBlob, setZipBlob] = useState<Blob | null>(null);
@@ -102,17 +105,35 @@ function Dashboard() {
     setDuration(0);
     setRange([0, 0]);
     setClips([]);
+    setPauseNote(null);
     setRendered({});
     setBatch(null);
     dropZip();
   };
 
-  const generate = () => {
+  const generate = async () => {
+    if (!src || busy) return;
+    videoRef.current?.pause();
+    pauseOtherVideos();
     setProcessing(true);
+    setPauseProgress(0);
+    setPauseNote(null);
     setRendered({});
     setBatch(null);
     dropZip();
-    setTimeout(() => { setClips(makeClips(range[0], range[1], count, durMode)); setProcessing(false); }, 1500);
+    const planned = makeClips(range[0], range[1], count, durMode);
+    try {
+      const pauses = await scanClipPauses(src, planned, range, setPauseProgress);
+      const adjusted = alignClipsToPauses(planned, pauses, range, durMode);
+      const changed = adjusted.filter((clip, i) => clip.start !== planned[i]?.start || clip.end !== planned[i]?.end).length;
+      setClips(adjusted);
+      setPauseNote(changed > 0
+        ? `${changed} klip disesuaikan ke jeda suara asli. Batas durasi tetap mengikuti pilihan Anda. Dengarkan akhir klip sebelum mengunduh: jeda belum tentu akhir kalimat.`
+        : "Tidak ditemukan jeda yang cocok dengan batas durasi pilihan Anda. Titik potong awal tetap digunakan; dengarkan akhir klip sebelum mengunduh.");
+    } catch {
+      setClips(planned);
+      setPauseNote("Jeda suara asli belum bisa dibaca pada video ini. Klip tetap dibuat dengan titik potong awal; akhir kalimat belum dapat dipastikan.");
+    } finally { setProcessing(false); }
   };
 
   const downloadAll = async () => {
@@ -297,9 +318,11 @@ function Dashboard() {
 
         <div className="mt-5 flex justify-end">
           <Button onClick={generate} disabled={!src || busy || duration <= 0 || maxClipsFor(range[1] - range[0], durMode) === 0} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
-            {processing ? "AI sedang memotong..." : `Buat ${count === maxCountChoice ? makeClips(range[0], range[1], maxCountChoice, durMode).length : count} klip ${durationLabel(durMode)} dengan AI`}
+            {processing ? `Mencari jeda bicara… ${Math.round(pauseProgress * 100)}%` : `Buat ${count === maxCountChoice ? makeClips(range[0], range[1], maxCountChoice, durMode).length : count} klip ${durationLabel(durMode)} dengan AI`}
           </Button>
         </div>
+
+        <p className="mt-3 text-sm text-muted-foreground" role="status">{pauseNote ?? "Titik potong otomatis mengikuti jeda suara asli jika tersedia dalam batas durasi pilihan Anda."}</p>
 
         {clips.length > 0 && (
           <section className="mt-12">

@@ -36,3 +36,5 @@
 - [ ] Periksa ketidaksempurnaan hasil pengguna — menunggu video sumber atau contoh hasil bermasalah.
 - [x] Tampilkan durasi setiap klip pada kartu dan total durasi semua klip; 72 tes lulus dan pratinjau menampilkan "Durasi 0:30" tanpa menutupi tombol.
 - [x] Pulihkan “Encoding error (Unexpected frame format)” dengan encoder software baru; 82 tes lulus, unduhan tunggal dan ZIP sama-sama berhasil setelah error disimulasikan, dan MP4 30 detik tetap bersuara. Video asli pengguna belum diuji karena belum diunggah.
+- [x] Tambahkan deteksi jeda suara asli secara bertahap dan sesuaikan batas klip tanpa melanggar durasi pilihan; jika jeda tidak cocok atau suara tidak terbaca, tampilkan pemberitahuan dan pertahankan rencana awal.
+- [x] Uji penyesuaian jeda dan batas durasi: 89 tes lulus; video uji lokal menghasilkan tiga klip 54–58 detik mengikuti jeda. Unduhan H.264/AAC 58 detik berakhir dalam hening yang diketahui. Video asli pengguna tetap menunggu unggahan.
