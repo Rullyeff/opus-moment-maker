@@ -1,11 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { exportClip } from "@/lib/clip-export";
-import { blobKey, buildClipZip, clipFileName, deliverFile, freshBlob, putBlob, zipFileName, type RenderedMap } from "@/lib/clip-batch";
+import { blobKey, createClipZipParts, clipFileName, deliverFile, freshBlob, putBlob, zipFileName, type RenderedMap } from "@/lib/clip-batch";
 import { Button } from "@/components/ui/button";
 import { ClipAudioPreview } from "@/components/clip-audio-preview";
 import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
-import { pauseOtherVideos } from "@/lib/video-playback";
+import { clipPreviewEvent, pauseOtherVideos, releaseClipPreviews } from "@/lib/video-playback";
 import { alignClipsToPauses, scanClipPauses } from "@/lib/clip-pauses";
 import { Music2, Pause, Play, Upload, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -60,6 +60,7 @@ function Dashboard() {
   const [activeExports, setActiveExports] = useState(0);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const sourceFileRef = useRef<File | null>(null);
   const busy = batch !== null || activeExports > 0 || audioLoading || processing;
   const audioSrc = audio?.src ?? null;
 
@@ -97,6 +98,7 @@ function Dashboard() {
 
   const onFile = (f: File | undefined) => {
     if (!f) return;
+    sourceFileRef.current = f;
     videoRef.current?.pause();
     setAudio(null);
     setAudioError(null);
@@ -115,6 +117,8 @@ function Dashboard() {
     if (!src || busy) return;
     videoRef.current?.pause();
     pauseOtherVideos();
+    releaseClipPreviews();
+    setClips([]);
     setProcessing(true);
     setPauseProgress(0);
     setPauseNote(null);
@@ -123,7 +127,7 @@ function Dashboard() {
     dropZip();
     const planned = makeClips(range[0], range[1], count, durMode);
     try {
-      const pauses = await scanClipPauses(src, planned, range, setPauseProgress, durMode);
+      const pauses = await scanClipPauses(src, planned, range, setPauseProgress, durMode, sourceFileRef.current);
       const adjusted = alignClipsToPauses(planned, pauses, range, durMode);
       const changed = adjusted.filter((clip, i) => clip.start !== planned[i]?.start || clip.end !== planned[i]?.end).length;
       setClips(adjusted);
@@ -143,7 +147,13 @@ function Dashboard() {
     setZipBlob(null);
     setBatchNote(null);
     const total = clips.length;
-    const slots: ({ name: string; blob: Blob } | null)[] = new Array(total).fill(null);
+    releaseClipPreviews();
+    const split = clips.length > 8 || clips.reduce((sum, c) => sum + clipDur(c), 0) * 400_000 > 64 * 1024 * 1024;
+    const archive = createClipZipParts(async (zip, part) => {
+      await deliverFile(zip, split ? `${base}-klip-bagian-${part}.zip` : zipFileName(base));
+      // Retain at most one small archive, never both a large ZIP and all its clips.
+      if (!split) setZipBlob(zip);
+    });
     const failed: number[] = [];
     const failureMessages = new Set<string>();
     const pcts = new Map<number, number>();
@@ -158,7 +168,7 @@ function Dashboard() {
       const c = clips[i];
       if (!c) continue;
       const cached = freshBlob(rendered, i, c, src, audioSrc, audioMode);
-      if (cached) { slots[i] = { name: clipFileName(c, i, cached.type), blob: cached }; done += 1; }
+      if (cached) { await archive.add({ name: clipFileName(c, i, cached.type), blob: cached }); done += 1; }
       else queue.push(i);
     }
     report();
@@ -171,8 +181,7 @@ function Dashboard() {
         try {
           const result = await exportClip(src, c.start, c.end, (p) => { pcts.set(i, p); report(); }, audioSrc, audioMode);
           const b = result.blob;
-          storeBlob(i, b);
-          slots[i] = { name: clipFileName(c, i, b.type), blob: b };
+          await archive.add({ name: clipFileName(c, i, b.type), blob: b });
         } catch (error) {
           failed.push(i + 1);
           failureMessages.add(error instanceof Error ? error.message : "Gagal membuat klip. Coba browser Chrome atau Edge.");
@@ -184,18 +193,14 @@ function Dashboard() {
     };
     await Promise.all(Array.from({ length: Math.min(BATCH_PARALLEL, queue.length) }, worker));
     failed.sort((x, y) => x - y);
-    const files = slots.filter((f): f is { name: string; blob: Blob } => f !== null);
-    if (!files.length) {
+    if (failed.length === total) {
       setBatch(null);
       setBatchNote([...failureMessages].join(" ") || "Gagal membuat klip. Coba browser Chrome atau Edge.");
       return;
     }
     try {
-      const zip = await buildClipZip(files);
-      setZipBlob(zip);
-      // Save immediately; the button stays to save it again.
-      await deliverFile(zip, zipFileName(base));
-      const notes: string[] = [];
+      const parts = await archive.finish();
+      const notes: string[] = split ? [`Klip disimpan dalam ${parts} file ZIP kecil agar tab tidak kehabisan memori. Izinkan beberapa unduhan jika browser meminta.`] : [];
       if (failed.length) notes.push(`${failed.length} klip gagal dibuat: nomor ${failed.join(", ")}. Sisanya ada di file zip.`);
       notes.push(...failureMessages);
       setBatchNote(notes.length ? notes.join(" ") : null);
@@ -225,8 +230,8 @@ function Dashboard() {
         <section className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="rounded-2xl border border-border bg-card p-5">
             {src ? (
-              <video ref={videoRef} src={src} controls muted={Boolean(audioSrc)} className="aspect-video w-full rounded-xl bg-black"
-                onPlay={(e) => pauseOtherVideos(e.currentTarget)}
+              <video ref={videoRef} src={src} preload="metadata" controls muted={Boolean(audioSrc)} className="aspect-video w-full rounded-xl bg-black"
+                onPlay={(e) => { releaseClipPreviews(); pauseOtherVideos(e.currentTarget); }}
                 onLoadedMetadata={(e) => { const d = e.currentTarget.duration; setDuration(d); setRange([0, d]); }} />
             ) : (
               <label className="grid aspect-video cursor-pointer place-items-center rounded-xl border-2 border-dashed border-border bg-muted text-center hover:border-primary">
@@ -358,11 +363,12 @@ function Dashboard() {
               </div>
             )}
             {!src && <p className="mt-3 text-sm text-muted-foreground">Unggah video di atas dulu agar semua klip bisa dibuat dan diunduh.</p>}
+            {src && <p className="mt-3 text-xs text-muted-foreground">Unduhan besar dibagi menjadi ZIP kecil agar tab tetap ringan. Jika diminta, izinkan beberapa unduhan.</p>}
             {batchNote && <p className="mt-3 text-sm text-destructive">{batchNote}</p>}
 
             <div className="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {clips.map((c, i) => (
-                <ClipCard key={`${i}:${src}:${audioSrc}:${audioMode}`} audioMode={audioMode} clip={c} index={i} src={src} audioSrc={audioSrc} downloadBlocked={audioLoading || processing}
+                <ClipCard key={`${i}:${src}:${audioSrc}:${audioMode}`} audioMode={audioMode} clip={c} index={i} src={src} audioSrc={audioSrc} downloadBlocked={audioLoading || processing} previewBlocked={busy}
                   onBusy={(value) => setActiveExports((n) => Math.max(0, n + (value ? 1 : -1)))}
                   blob={freshBlob(rendered, i, c, src, audioSrc, audioMode)}
                   onBlob={(b) => storeBlob(i, b)} />
@@ -375,7 +381,7 @@ function Dashboard() {
   );
 }
 
-export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audioMode, downloadBlocked, onBusy }: { audioMode: ClipAudioMode; clip: Clip; index: number; src: string | null; blob: Blob | null; onBlob: (b: Blob | null) => void; audioSrc: string | null; downloadBlocked: boolean; onBusy: (value: boolean) => void }) {
+export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audioMode, downloadBlocked, onBusy, previewBlocked = false }: { previewBlocked?: boolean; audioMode: ClipAudioMode; clip: Clip; index: number; src: string | null; blob: Blob | null; onBlob: (b: Blob | null) => void; audioSrc: string | null; downloadBlocked: boolean; onBusy: (value: boolean) => void }) {
   const [progress, setProgress] = useState<number | null>(null);
   const [queued, setQueued] = useState(false);
   const pendingRef = useRef(false);
@@ -384,6 +390,30 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   // Each mounted preview seeks and decodes the source; 30+ at once starves the clip encoder.
   const cardRef = useRef<HTMLElement>(null);
   const [nearView, setNearView] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  useEffect(() => {
+    const release = (event: Event) => {
+      if ((event as CustomEvent<HTMLElement | null>).detail !== cardRef.current) {
+        setPreviewOpen(false);
+        setPlaying(false);
+      }
+    };
+    document.addEventListener(clipPreviewEvent, release);
+    return () => document.removeEventListener(clipPreviewEvent, release);
+  }, []);
+  useEffect(() => {
+    if (!nearView || previewBlocked) { setPreviewOpen(false); setPlaying(false); }
+  }, [nearView, previewBlocked]);
+  useEffect(() => {
+    if (!previewOpen) return;
+    const video = previewRef.current;
+    return () => {
+      if (!video) return;
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [previewOpen]);
   useEffect(() => {
     const el = cardRef.current;
     if (!el) return;
@@ -397,7 +427,14 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   }, []);
   const [elapsed, setElapsed] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const togglePlay = () => { const v = previewRef.current; if (!v) return; if (v.paused) void v.play(); else v.pause(); };
+  const togglePlay = () => {
+    if (previewBlocked) return;
+    releaseClipPreviews(cardRef.current);
+    if (!previewOpen) { setPreviewOpen(true); return; }
+    const v = previewRef.current;
+    if (!v) return;
+    if (v.paused) void v.play().catch(() => undefined); else v.pause();
+  };
   const seekClip = (t: number) => { const v = previewRef.current; if (v) v.currentTime = c.start + t; setElapsed(t); };
   useEffect(() => {
     setError(null);
@@ -414,7 +451,7 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [c.start, c.end, src, nearView]);
+  }, [c.start, c.end, src, previewOpen]);
 
   const render = async () => {
     if (!src || pendingRef.current || downloadBlocked) return;
@@ -443,9 +480,9 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
   return (
     <article ref={cardRef} className="overflow-hidden rounded-2xl border border-border bg-card">
       <div className="relative mx-auto aspect-[9/16] w-full max-w-54 overflow-hidden bg-gradient-brand">
-        {src && nearView && <video ref={previewRef} src={src} playsInline muted={Boolean(audioSrc)} preload="metadata" onClick={togglePlay}
+        {src && previewOpen && <video ref={previewRef} src={src} playsInline muted={Boolean(audioSrc)} preload="metadata" onClick={togglePlay}
           onPause={() => setPlaying(false)} onPlaying={() => setPlaying(true)}
-          onLoadedMetadata={(e) => { e.currentTarget.currentTime = c.start; }}
+          onLoadedMetadata={(e) => { e.currentTarget.currentTime = c.start; void e.currentTarget.play().catch(() => undefined); }}
           onPlay={(e) => { pauseOtherVideos(e.currentTarget); if (e.currentTarget.currentTime < c.start || e.currentTarget.currentTime >= c.end) e.currentTarget.currentTime = c.start; }}
           onSeeked={(e) => {
             const video = e.currentTarget;
@@ -453,9 +490,10 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
             else if (video.currentTime > c.end) video.currentTime = c.end;
           }}
           className="absolute inset-0 size-full cursor-pointer object-cover" />}
+        {src && !previewOpen && <div className="absolute inset-0 grid place-items-center text-center text-sm text-primary-foreground">Tekan Putar untuk pratinjau</div>}
         {src && (
           <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/60 px-2 py-1.5 text-white">
-            <button type="button" onClick={togglePlay} aria-label={playing ? "Jeda" : "Putar"} className="shrink-0 rounded-full p-1 hover:bg-white/20">
+            <button type="button" disabled={previewBlocked} onClick={togglePlay} aria-label={playing ? "Jeda" : "Putar"} className="shrink-0 rounded-full p-1 hover:bg-white/20">
               {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
             </button>
             <input type="range" min={0} max={clipDur(c)} step={0.1} value={elapsed} aria-label="Posisi klip"
@@ -468,7 +506,7 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
         <span className="absolute left-3 top-11 rounded-full bg-background/80 px-2.5 py-0.5 text-xs font-bold text-foreground">Durasi {fmt(clipDur(c))}</span>
       </div>
       <div className="p-4">
-        {audioSrc && <div className="mb-3"><ClipAudioPreview src={audioSrc} videoRef={previewRef} start={c.start} mode={audioMode} /></div>}
+        {audioSrc && previewOpen && <div className="mb-3"><ClipAudioPreview src={audioSrc} videoRef={previewRef} start={c.start} mode={audioMode} /></div>}
         <p className="text-xs uppercase tracking-widest text-primary">{c.topic}</p>
         <h3 className="mt-1 font-bold">{c.title}</h3>
         <p className="mt-1 text-xs text-muted-foreground">{fmt(c.start)} – {fmt(c.end)}<span className="ml-1 font-semibold text-foreground">· Durasi {fmt(clipDur(c))}</span></p>

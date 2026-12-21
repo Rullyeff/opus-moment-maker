@@ -1,11 +1,12 @@
 import { clipExportProfile, clipExportTrackStatus } from "./clip-export-profile";
 import { decodeUploadedAudio, replaceClipAudio, type ClipAudioMode } from "./clip-audio";
 import { enqueueClipExport } from "./clip-export-queue";
+import { releaseClipPreviews } from "./video-playback";
 
 export type ClipExportResult = { blob: Blob; audioDropped: boolean };
 
 export function exportClip(src: string, start: number, end: number, onProgress: (p: number) => void, audioSrc: string | null = null, audioMode: ClipAudioMode = "loop", onStart: () => void = () => {}): Promise<ClipExportResult> {
-  return enqueueClipExport(() => performExport(src, start, end, onProgress, audioSrc, audioMode), onStart);
+  return enqueueClipExport(() => performExport(src, start, end, onProgress, audioSrc, audioMode), () => { releaseClipPreviews(); onStart(); });
 }
 
 async function performExport(src: string, start: number, end: number, onProgress: (p: number) => void, audioSrc: string | null, audioMode: ClipAudioMode): Promise<ClipExportResult> {

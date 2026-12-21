@@ -5,20 +5,25 @@ export type SpeechPause = { start: number; end: number };
 
 // Conservative silence detection: at least 300ms below -38 dB, with no missing audio in between.
 export function findSpeechPauses(frames: QuietFrame[]): SpeechPause[] {
+  const detector = createPauseDetector();
+  frames.forEach(detector.add);
+  return detector.finish();
+}
+
+function createPauseDetector() {
   const pauses: SpeechPause[] = [];
   let quiet: SpeechPause | null = null;
   const flush = () => {
     if (quiet && quiet.end - quiet.start >= 0.3 - 1e-6) pauses.push(quiet);
     quiet = null;
   };
-  for (const frame of frames) {
-    if (frame.rms > 0.0126) { flush(); continue; }
+  const add = (frame: QuietFrame) => {
+    if (frame.rms > 0.0126) { flush(); return; }
     if (quiet && frame.start - quiet.end > 0.03) flush();
     if (!quiet) quiet = { start: frame.start, end: frame.end };
     else quiet.end = frame.end;
-  }
-  flush();
-  return pauses;
+  };
+  return { add, finish: () => { flush(); return pauses; } };
 }
 
 function nearestPause(target: number, lo: number, hi: number, pauses: SpeechPause[], system = false) {
@@ -73,9 +78,10 @@ export function alignClipsToPauses(clips: Clip[], pauses: SpeechPause[], range: 
 
 // Read only small windows around proposed cuts, releasing every decoded sample.
 // Long videos must never be decoded into one whole-file AudioBuffer here.
-export async function scanClipPauses(src: string, clips: Clip[], range: [number, number], progress: (p: number) => void, mode?: ClipDurationMode): Promise<SpeechPause[]> {
-  const { Input, UrlSource, ALL_FORMATS, AudioSampleSink } = await import("mediabunny");
-  const input = new Input({ source: new UrlSource(src), formats: ALL_FORMATS });
+export async function scanClipPauses(src: string, clips: Clip[], range: [number, number], progress: (p: number) => void, mode?: ClipDurationMode, file: Blob | null = null): Promise<SpeechPause[]> {
+  const { Input, UrlSource, BlobSource, ALL_FORMATS, AudioSampleSink } = await import("mediabunny");
+  // Read uploaded files directly in small slices, without the URL reader's 64 MiB cache.
+  const input = new Input({ source: file ? new BlobSource(file, { maxCacheSize: 4 * 1024 * 1024 }) : new UrlSource(src, { maxCacheSize: 8 * 1024 * 1024 }), formats: ALL_FORMATS });
   try {
     const track = await input.getPrimaryAudioTrack();
     if (!track) return [];
@@ -100,8 +106,9 @@ export async function scanClipPauses(src: string, clips: Clip[], range: [number,
     const sink = new AudioSampleSink(track);
     const pauses: SpeechPause[] = [];
     let done = 0;
+    let reported = -1;
     for (const [lo, hi] of windows) {
-      const frames: QuietFrame[] = [];
+      const detector = createPauseDetector();
       for await (const sample of sink.samples(lo, hi)) {
         try {
           const buffer = sample.toAudioBuffer();
@@ -115,12 +122,13 @@ export async function scanClipPauses(src: string, clips: Clip[], range: [number,
             }
             const start = Math.max(lo, sample.timestamp + offset / buffer.sampleRate);
             const end = Math.min(hi, sample.timestamp + limit / buffer.sampleRate);
-            if (end > start) frames.push({ start, end, rms: Math.sqrt(sum / ((limit - offset) * buffer.numberOfChannels)) });
+            if (end > start) detector.add({ start, end, rms: Math.sqrt(sum / ((limit - offset) * buffer.numberOfChannels)) });
           }
-          progress(Math.min(1, (done + Math.max(0, Math.min(hi, sample.timestamp + sample.duration) - lo)) / total));
+          const percent = Math.floor(100 * Math.min(1, (done + Math.max(0, Math.min(hi, sample.timestamp + sample.duration) - lo)) / total));
+          if (percent > reported) { reported = percent; progress(percent / 100); }
         } finally { sample.close(); }
       }
-      pauses.push(...findSpeechPauses(frames));
+      pauses.push(...detector.finish());
       done += hi - lo;
     }
     progress(1);

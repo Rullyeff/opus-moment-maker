@@ -4,8 +4,10 @@ import {
   buildClipZip,
   clipFileName,
   clipZip,
+  createClipZipParts,
   freshBlob,
   putBlob,
+  renderedCacheBytes,
   safeFileName,
   zipFileName,
 } from "@/lib/clip-batch";
@@ -51,6 +53,23 @@ describe("Nama file hasil unduhan", () => {
 });
 
 describe("Isi arsip semua klip", () => {
+  it("memecah arsip tanpa kehilangan klip dan membatasi jumlah file yang ditahan", async () => {
+    const sizes: number[] = [];
+    const names: string[] = [];
+    const { default: JSZip } = await import("jszip");
+    const archive = createClipZipParts(async (zip, part) => {
+      expect(part).toBe(sizes.length + 1);
+      sizes.push(zip.size);
+      const contents = await JSZip.loadAsync(zip);
+      expect(Object.keys(contents.files).length).toBeLessThanOrEqual(2);
+      names.push(...Object.keys(contents.files));
+    }, 1024, 2);
+    for (let i = 0; i < 5; i++) await archive.add({ name: `klip-${i}.mp4`, blob: blob("a") });
+    expect(await archive.finish()).toBe(3);
+    expect(sizes).toHaveLength(3);
+    expect(sizes.every((size) => size > 0)).toBe(true);
+    expect(names).toEqual(["klip-0.mp4", "klip-1.mp4", "klip-2.mp4", "klip-3.mp4", "klip-4.mp4"]);
+  });
   it("menyimpan setiap klip dengan namanya sendiri", () => {
     const zip = clipZip([
       { name: "webinar-klip-01.mp4", blob: blob("a") },
@@ -79,6 +98,15 @@ describe("Isi arsip semua klip", () => {
 });
 
 describe("Klip yang sudah dibuat dipakai ulang", () => {
+  it("menahan paling banyak dua hasil dan menolak cache yang melewati batas memori", () => {
+    let rendered = putBlob({}, 0, blob("a"), keyFor(src));
+    rendered = putBlob(rendered, 1, blob("b"), keyFor(src));
+    rendered = putBlob(rendered, 2, blob("c"), keyFor(src));
+    expect(Object.keys(rendered)).toEqual(["1", "2"]);
+    const oversized = blob("big");
+    Object.defineProperty(oversized, "size", { value: renderedCacheBytes + 1 });
+    expect(putBlob({}, 0, oversized, keyFor(src))).toEqual({});
+  });
   it("invalidates single and ZIP cached clips when replacement audio changes or is removed", () => {
     const clip = clips[0];
     if (!clip) throw new Error("Missing clip fixture");

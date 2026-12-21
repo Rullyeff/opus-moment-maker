@@ -5,6 +5,7 @@ import type { ClipAudioMode } from "./clip-audio";
 
 export type RenderedEntry = { key: string; blob: Blob };
 export type RenderedMap = Record<number, RenderedEntry>;
+export const renderedCacheBytes = 48 * 1024 * 1024;
 
 // Signature of everything that changes a clip's rendered output.
 export const blobKey = (clip: Clip, src: string | null, audioSrc: string | null = null, audioMode: ClipAudioMode = "loop") =>
@@ -40,7 +41,17 @@ export function putBlob(
   }
   const key = keyFor(index);
   if (blob && key) next[index] = { key, blob };
-  return next;
+  const bounded: RenderedMap = {};
+  let bytes = 0;
+  // Keep the latest requested file first; evicted clips can always be rendered again.
+  const order = [index, ...Object.keys(next).map(Number).filter((i) => i !== index).reverse()];
+  for (const i of order) {
+    const entry = next[i];
+    if (!entry || Object.keys(bounded).length >= 2 || bytes + entry.blob.size > renderedCacheBytes) continue;
+    bounded[i] = entry;
+    bytes += entry.blob.size;
+  }
+  return bounded;
 }
 
 export const clipExt = (type: string) => (type.includes("mp4") ? "mp4" : "webm");
@@ -84,6 +95,31 @@ export function clipZip(files: { name: string; blob: Blob }[]): JSZip {
 
 export async function buildClipZip(files: { name: string; blob: Blob }[]): Promise<Blob> {
   return clipZip(files).generateAsync({ type: "blob", compression: "STORE" });
+}
+
+// Flush small archives while rendering, instead of retaining the whole video's exports.
+export function createClipZipParts(onPart: (blob: Blob, part: number) => Promise<void>, maxBytes = 64 * 1024 * 1024, maxFiles = 8) {
+  let files: { name: string; blob: Blob }[] = [];
+  let bytes = 0;
+  let parts = 0;
+  const flush = async () => {
+    if (!files.length) return;
+    const current = files;
+    const zip = await buildClipZip(current);
+    await onPart(zip, parts + 1);
+    parts += 1;
+    files = [];
+    bytes = 0;
+  };
+  return {
+    async add(file: { name: string; blob: Blob }) {
+      if (files.length && (bytes + file.blob.size > maxBytes || files.length >= maxFiles)) await flush();
+      files.push(file);
+      bytes += file.blob.size;
+      if (bytes >= maxBytes || files.length >= maxFiles) await flush();
+    },
+    async finish() { await flush(); return parts; },
+  };
 }
 
 export function downloadBlob(blob: Blob, filename: string) {

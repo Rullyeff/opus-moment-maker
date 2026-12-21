@@ -7,9 +7,28 @@ vi.mock("@/lib/clip-batch", async (original) => ({ ...await original<object>(), 
 
 import { ClipCard } from "@/routes/dashboard";
 import { createClipExportQueue } from "@/lib/clip-export-queue";
+import { releaseClipPreviews } from "@/lib/video-playback";
 
 describe("Individual clip download requests", () => {
   beforeEach(() => { vi.clearAllMocks(); });
+
+  it("tidak membaca video kartu sebelum diputar dan melepas pemutar lain", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    const props = { src: "blob:video", blob: null, onBlob: vi.fn(), audioSrc: null, audioMode: "loop" as const, downloadBlocked: false, onBusy: vi.fn() };
+    render(<>{[0, 1].map((index) => <ClipCard key={index} {...props} index={index} clip={{ title: `Klip ${index}`, score: 90, start: 0, end: 30, topic: "Video" }} />)}</>);
+    const cards = screen.getAllByRole("article");
+    const first = cards[0]; const second = cards[1];
+    if (!first || !second) throw new Error("Missing clip cards");
+    expect(document.querySelectorAll("video")).toHaveLength(0);
+    fireEvent.click(within(first).getByRole("button", { name: "Putar" }));
+    expect(first.querySelector("video")).not.toBeNull();
+    fireEvent.click(within(second).getByRole("button", { name: "Putar" }));
+    expect(first.querySelector("video")).toBeNull();
+    expect(document.querySelectorAll("video")).toHaveLength(1);
+    act(() => releaseClipPreviews());
+    expect(document.querySelectorAll("video")).toHaveLength(0);
+  });
 
   it("accepts clicks on other clips while busy, prevents duplicate clicks, and saves each result automatically", async () => {
     const enqueue = createClipExportQueue();
