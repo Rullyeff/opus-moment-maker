@@ -123,11 +123,13 @@ function Dashboard() {
     dropZip();
     const planned = makeClips(range[0], range[1], count, durMode);
     try {
-      const pauses = await scanClipPauses(src, planned, range, setPauseProgress);
+      const pauses = await scanClipPauses(src, planned, range, setPauseProgress, durMode);
       const adjusted = alignClipsToPauses(planned, pauses, range, durMode);
       const changed = adjusted.filter((clip, i) => clip.start !== planned[i]?.start || clip.end !== planned[i]?.end).length;
       setClips(adjusted);
-      setPauseNote(changed > 0
+      setPauseNote(durMode === "system"
+        ? `Sistem menentukan durasi dengan mencari jeda suara yang lebih panjang, maksimal 3 menit per klip. ${changed} klip disesuaikan. Jeda belum memastikan satu pembahasan selesai; dengarkan hasilnya sebelum mengunduh.`
+        : changed > 0
         ? `${changed} klip disesuaikan ke jeda suara asli. Batas durasi tetap mengikuti pilihan Anda. Dengarkan akhir klip sebelum mengunduh: jeda belum tentu akhir kalimat.`
         : "Tidak ditemukan jeda yang cocok dengan batas durasi pilihan Anda. Titik potong awal tetap digunakan; dengarkan akhir klip sebelum mengunduh.");
     } catch {
@@ -267,7 +269,7 @@ function Dashboard() {
               </div>
               <div className="border-t border-border pt-4">
                 <label id="clip-duration-label" className="text-sm font-medium">Durasi klip</label>
-                <p className="mt-1 text-xs text-muted-foreground">{durMode === "auto-unlimited" ? "Minimal 45 detik · Maksimum mengikuti bagian video terpilih." : isVariedMode(durMode) ? `Durasi setiap klip: ${durationLabel(durMode)}, bervariasi.` : `Durasi setiap klip: ${durationLabel(durMode)}.`}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{durMode === "system" ? "Sistem mencari jeda pembahasan dari suara asli. Durasi bervariasi, boleh lebih dari 1 menit, maksimal 3 menit. Jeda suara belum menjamin satu topik selesai." : durMode === "auto-unlimited" ? "Minimal 45 detik · Maksimum mengikuti bagian video terpilih." : isVariedMode(durMode) ? `Durasi setiap klip: ${durationLabel(durMode)}, bervariasi.` : `Durasi setiap klip: ${durationLabel(durMode)}.`}</p>
                 <Select value={String(durMode)} onValueChange={(v) => { const m = clipDurationChoices.find((d) => String(d) === v); if (m) { setDurMode(m); dropZip(); } }}>
                   <SelectTrigger aria-labelledby="clip-duration-label" className="mt-2"><SelectValue /></SelectTrigger>
                   <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{isVariedMode(d) ? " (bervariasi)" : ""}</SelectItem>)}</SelectContent>

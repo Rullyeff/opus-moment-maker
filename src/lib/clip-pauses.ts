@@ -1,4 +1,4 @@
-import { shortestFor, type Clip, type ClipDurationMode } from "./clip-plan";
+import { longestFor, shortestFor, type Clip, type ClipDurationMode } from "./clip-plan";
 
 export type QuietFrame = { start: number; end: number; rms: number };
 export type SpeechPause = { start: number; end: number };
@@ -21,13 +21,16 @@ export function findSpeechPauses(frames: QuietFrame[]): SpeechPause[] {
   return pauses;
 }
 
-function nearestPause(target: number, lo: number, hi: number, pauses: SpeechPause[]) {
+function nearestPause(target: number, lo: number, hi: number, pauses: SpeechPause[], system = false) {
   let best: number | null = null;
+  let bestCost = Infinity;
   for (const pause of pauses) {
     // The middle of a pause leaves a little breathing room on both sides.
     const point = (pause.start + pause.end) / 2;
-    if (point < lo || point > hi || Math.abs(point - target) > 8) continue;
-    if (best === null || Math.abs(point - target) < Math.abs(best - target)) best = point;
+    if (point < lo || point > hi || Math.abs(point - target) > (system ? 180 : 8)) continue;
+    // Longer silences are a stronger structural cue, not proof of a complete topic.
+    const cost = Math.abs(point - target) - (system ? Math.min(pause.end - pause.start, 3) * 20 : 0);
+    if (cost < bestCost) { best = point; bestCost = cost; }
   }
   return best;
 }
@@ -37,9 +40,13 @@ export function alignClipsToPauses(clips: Clip[], pauses: SpeechPause[], range: 
   const aligned = new Map<Clip, Clip>();
   let previous: Clip | undefined;
   let previousOriginal: Clip | undefined;
-  for (const clip of ordered) {
+  for (const [index, clip] of ordered.entries()) {
     const min = Math.min(shortestFor(mode), clip.end - clip.start);
-    const max = mode === "auto-unlimited" ? Infinity : mode === "auto" || mode === "auto-45-60" ? 60 : mode;
+    const max = longestFor(mode);
+    const system = mode === "system";
+    // Fixed-count clips stay inside their own allocation; maximum-count clips share cuts.
+    const next = ordered[index + 1];
+    const upper = system && next ? Math.min(range[1], next.start) : range[1];
     const lower = Math.max(range[0], previous?.end ?? range[0]);
     let start = Math.max(clip.start, lower);
     let end = clip.end;
@@ -49,9 +56,9 @@ export function alignClipsToPauses(clips: Clip[], pauses: SpeechPause[], range: 
       if (point !== null) { end = point; start = point - length; }
     } else {
       if (previous && previousOriginal && Math.abs(clip.start - previousOriginal.end) < 1e-6) start = previous.end;
-      const point = nearestPause(end, start + min, Math.min(range[1], start + max), pauses);
+      const point = nearestPause(end, start + min, Math.min(upper, start + max), pauses, system);
       if (point !== null) end = point;
-      const beginning = nearestPause(start, Math.max(lower, end - max), end - min, pauses);
+      const beginning = nearestPause(start, Math.max(lower, end - max), end - min, pauses, system);
       if (beginning !== null && !(previous && previousOriginal && Math.abs(clip.start - previousOriginal.end) < 1e-6)) start = beginning;
     }
     // A neighbour may have used the available slack; never return an invalid clip.
@@ -66,7 +73,7 @@ export function alignClipsToPauses(clips: Clip[], pauses: SpeechPause[], range: 
 
 // Read only small windows around proposed cuts, releasing every decoded sample.
 // Long videos must never be decoded into one whole-file AudioBuffer here.
-export async function scanClipPauses(src: string, clips: Clip[], range: [number, number], progress: (p: number) => void): Promise<SpeechPause[]> {
+export async function scanClipPauses(src: string, clips: Clip[], range: [number, number], progress: (p: number) => void, mode?: ClipDurationMode): Promise<SpeechPause[]> {
   const { Input, UrlSource, ALL_FORMATS, AudioSampleSink } = await import("mediabunny");
   const input = new Input({ source: new UrlSource(src), formats: ALL_FORMATS });
   try {
@@ -82,8 +89,9 @@ export async function scanClipPauses(src: string, clips: Clip[], range: [number,
     const windows: [number, number][] = [];
     const points = clips.flatMap((clip) => [clip.start, clip.end]).sort((a, b) => a - b);
     for (const point of points) {
-      const lo = Math.max(range[0], point - 9);
-      const hi = Math.min(range[1], point + 9);
+      const radius = mode === "system" ? 180 : 9;
+      const lo = Math.max(range[0], point - radius);
+      const hi = Math.min(range[1], point + radius);
       const last = windows[windows.length - 1];
       if (last && lo <= last[1]) last[1] = Math.max(last[1], hi);
       else windows.push([lo, hi]);

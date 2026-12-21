@@ -49,7 +49,7 @@ describe("Jumlah klip yang dihasilkan", () => {
 
 describe("Durasi setiap klip", () => {
   it("menawarkan pilihan 30, 45, 60 detik, variasi 30–60 dan variasi 45–60", () => {
-    expect(clipDurationChoices).toEqual([30, "auto-unlimited", 60, "auto", "auto-45-60"]);
+    expect(clipDurationChoices).toEqual([30, "auto-unlimited", 60, "auto", "auto-45-60", "system"]);
     expect(durationLabel("auto-unlimited")).toBe("minimal 45 detik");
     expect(defaultClipDurationMode).toBe("auto");
     expect(durationLabel("auto")).toBe("30–60 detik");
@@ -163,6 +163,17 @@ describe("Durasi otomatis minimal 45 detik tanpa batas maksimum", () => {
 });
 
 describe("jumlah klip maksimal", () => {
+  it("sistem menawarkan durasi bervariasi lebih dari satu menit, tidak melebihi tiga menit", () => {
+    expect(durationLabel("system")).toBe("Ditentukan sistem (maks. 3 menit)");
+    for (const count of [1, 6, 50, maxCountChoice]) {
+      const clips = makeClips(10, 3610, count, "system");
+      expect(clips.length).toBeGreaterThan(0);
+      expect(clips.every((c) => dur(c) >= 30 && dur(c) <= 180 && c.start >= 10 && c.end <= 3610)).toBe(true);
+    }
+    const clips = makeClips(0, 1800, 6, "system");
+    expect(clips.some((c) => dur(c) > 60)).toBe(true);
+    expect(new Set(clips.map(dur)).size).toBeGreaterThan(1);
+  });
   it("memotong hampir seluruh video dengan klip sebanyak mungkin", () => {
     const clips = makeClips(0, 600, maxCountChoice, 60);
     expect(clips.length).toBe(10);

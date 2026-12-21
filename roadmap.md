@@ -1,5 +1,7 @@
 # Perbaiki hook dan hasil unduhan
 
+- [x] Tambahkan pilihan durasi ditentukan sistem dengan jeda suara lebih luas dan batas maksimal 3 menit; 92 tes lulus dan uji layar menghasilkan klip 2:09 serta 2:24. Pemahaman isi/topik belum tersedia; video asli tetap menunggu unggahan.
+
 - [x] Hapus fitur hook: tidak ada lagi teks hook di pratinjau, kartu klip, maupun hasil unduhan.
 
 - [x] Perbarui judul bawaan agar mengundang rasa penasaran dengan bahasa santun bernuansa Islami; 32 tes lulus dan unduhan uji memakai judul klip yang tampil.

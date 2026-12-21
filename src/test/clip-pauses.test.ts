@@ -5,6 +5,20 @@ import { makeClips, type Clip } from "@/lib/clip-plan";
 const clip: Clip = { title: "Nasihat", score: 90, topic: "Cerita", start: 0, end: 52 };
 
 describe("Titik potong mengikuti jeda bicara", () => {
+  it("sistem mencari jeda kuat lebih jauh dari 8 detik dan tetap maksimal 3 menit", () => {
+    const planned = { ...clip, end: 120 };
+    const result = alignClipsToPauses([planned], [{ start: 119.8, end: 120.2 }, { start: 143, end: 146 }, { start: 190, end: 194 }], [0, 300], "system")[0];
+    expect(result?.end).toBe(144.5);
+    expect(result && result.end - result.start).toBeLessThanOrEqual(180);
+  });
+
+  it("sistem tetap membatasi durasi saat tidak ada jeda atau hanya ada jeda di luar batas", () => {
+    const planned = makeClips(0, 1800, 6, "system");
+    for (const pauses of [[], [{ start: 1795, end: 1798 }]]) {
+      const result = alignClipsToPauses(planned, pauses, [0, 1800], "system");
+      expect(result.every((c) => c.end - c.start <= 180 && c.end - c.start >= 30)).toBe(true);
+    }
+  });
   it("membedakan jeda 300ms dari hening singkat dan bagian audio yang tidak dibaca", () => {
     expect(findSpeechPauses([
       { start: 0, end: 0.2, rms: 0 },
