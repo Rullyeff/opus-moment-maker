@@ -1,7 +1,7 @@
 # Perbaiki hook dan hasil unduhan
 
 - [x] Kurangi memori: pratinjau hanya dibuka saat diputar, lepaskan pemutar tak aktif, batasi cache dan pecah ZIP besar; pembacaan jeda memakai potongan file dan tidak menimbun semua bingkai audio.
-- [ ] Uji pergantian pratinjau serta unduhan tunggal dan ZIP tanpa penumpukan pemutar.
+- [x] Uji pergantian pratinjau, pembuatan ulang, unduhan tunggal H.264/AAC, dan ZIP berisi delapan klip; hanya pemutar utama tersisa setelah ekspor, 95 tes lulus. Video asli pengguna belum tersedia.
 
 - [x] Tambahkan pilihan durasi ditentukan sistem dengan jeda suara lebih luas dan batas maksimal 3 menit; 92 tes lulus dan uji layar menghasilkan klip 2:09 serta 2:24. Pemahaman isi/topik belum tersedia; video asli tetap menunggu unggahan.
 
