@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
+    "@lovable.dev/ai-gateway": "^0.4.1",
     "@mediabunny/aac-encoder": "^1.66.5",
     "@mediabunny/ac3": "^1.66.5",
     "@mediabunny/dts": "^1.66.5",

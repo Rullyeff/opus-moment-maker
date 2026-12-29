@@ -1,15 +1,20 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
 import { exportClip } from "@/lib/clip-export";
 import { blobKey, createClipZipParts, clipFileName, deliverFile, freshBlob, putBlob, zipFileName, type RenderedMap } from "@/lib/clip-batch";
 import { Button } from "@/components/ui/button";
 import { ClipAudioPreview } from "@/components/clip-audio-preview";
 import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
 import { clipPreviewEvent, pauseOtherVideos, releaseClipPreviews } from "@/lib/video-playback";
-import { alignClipsToPauses, scanClipPauses } from "@/lib/clip-pauses";
+import { scanClipPauses } from "@/lib/clip-pauses";
+import { analyzeClipTopics, transcribeClipUnit } from "@/lib/clip-topics.functions";
+import { analysisMaxRange, planSpeechUnits, selectCompleteTopics, type TranscriptUnit } from "@/lib/clip-topics";
+import { audioBase64, readTranscriptAudio } from "@/lib/clip-transcript-audio";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Music2, Pause, Play, Upload, X } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { clipCountLabel, maxCountChoice, clipCountChoices, clipDurationChoices, defaultClipCount, defaultClipDurationMode, durationLabel, hasHardMinimum, isVariedMode, makeClips, maxClipsFor, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
+import { clipCountLabel, maxCountChoice, clipCountChoices, clipDurationChoices, defaultClipCount, durationLabel, shortestFor, type Clip, type ClipDurationMode } from "@/lib/clip-plan";
 
 export const Route = createFileRoute("/dashboard")({
   validateSearch: (search: Record<string, unknown>): { url?: string } =>
@@ -17,9 +22,9 @@ export const Route = createFileRoute("/dashboard")({
   head: () => ({
     meta: [
       { title: "Dashboard klip — ClipNova" },
-      { name: "description", content: "Unggah video, potong durasinya, dan lihat klip viral hasil AI." },
+      { name: "description", content: "Pilih pembahasan utuh dari suara video dengan AI, maksimal tiga menit per klip." },
       { property: "og:title", content: "Dashboard klip — ClipNova" },
-      { property: "og:description", content: "Unggah video, potong durasinya, dan lihat klip viral hasil AI." },
+      { property: "og:description", content: "Pilih pembahasan utuh dari suara video dengan AI, maksimal tiga menit per klip." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -44,8 +49,12 @@ function Dashboard() {
   const [duration, setDuration] = useState(0);
   const [range, setRange] = useState<[number, number]>([0, 0]);
   const [count, setCount] = useState(defaultClipCount);
-  const [durMode, setDurMode] = useState<ClipDurationMode>(defaultClipDurationMode);
-  const [clips, setClips] = useState<Clip[]>(() => (url ? makeClips(0, 180, defaultClipCount) : []));
+  const [durMode, setDurMode] = useState<ClipDurationMode>("system");
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [analysisConsent, setAnalysisConsent] = useState(false);
+  const [analysisStage, setAnalysisStage] = useState("Membaca suara asli");
+  const transcribe = useServerFn(transcribeClipUnit);
+  const analyze = useServerFn(analyzeClipTopics);
   const [processing, setProcessing] = useState(false);
   const [pauseProgress, setPauseProgress] = useState(0);
   const [pauseNote, setPauseNote] = useState<string | null>(null);
@@ -106,6 +115,7 @@ function Dashboard() {
     setName(f.name);
     setDuration(0);
     setRange([0, 0]);
+    setAnalysisConsent(false);
     setClips([]);
     setPauseNote(null);
     setRendered({});
@@ -114,31 +124,41 @@ function Dashboard() {
   };
 
   const generate = async () => {
-    if (!src || busy) return;
+    if (!src || busy || !analysisConsent || range[1] - range[0] > analysisMaxRange) return;
     videoRef.current?.pause();
     pauseOtherVideos();
     releaseClipPreviews();
     setClips([]);
     setProcessing(true);
     setPauseProgress(0);
+    setAnalysisStage("Membaca suara asli");
     setPauseNote(null);
     setRendered({});
     setBatch(null);
     dropZip();
-    const planned = makeClips(range[0], range[1], count, durMode);
     try {
-      const pauses = await scanClipPauses(src, planned, range, setPauseProgress, durMode, sourceFileRef.current);
-      const adjusted = alignClipsToPauses(planned, pauses, range, durMode);
-      const changed = adjusted.filter((clip, i) => clip.start !== planned[i]?.start || clip.end !== planned[i]?.end).length;
-      setClips(adjusted);
-      setPauseNote(durMode === "system"
-        ? `Sistem menentukan durasi dengan mencari jeda suara yang lebih panjang, maksimal 3 menit per klip. ${changed} klip disesuaikan. Jeda belum memastikan satu pembahasan selesai; dengarkan hasilnya sebelum mengunduh.`
-        : changed > 0
-        ? `${changed} klip disesuaikan ke jeda suara asli. Batas durasi tetap mengikuti pilihan Anda. Dengarkan akhir klip sebelum mengunduh: jeda belum tentu akhir kalimat.`
-        : "Tidak ditemukan jeda yang cocok dengan batas durasi pilihan Anda. Titik potong awal tetap digunakan; dengarkan akhir klip sebelum mengunduh.");
-    } catch {
-      setClips(planned);
-      setPauseNote("Jeda suara asli belum bisa dibaca pada video ini. Klip tetap dibuat dengan titik potong awal; akhir kalimat belum dapat dipastikan.");
+      // Scan the entire selected range, not cuts from a count-based plan.
+      const windows: Clip[] = Array.from({ length: Math.ceil((range[1] - range[0]) / 180) }, (_, i) => ({ title: "", topic: "", score: 0, start: range[0] + i * 180, end: Math.min(range[1], range[0] + (i + 1) * 180) }));
+      const pauses = await scanClipPauses(src, windows, range, (p) => setPauseProgress(p * 0.2), "system", sourceFileRef.current);
+      const units = planSpeechUnits(pauses, range, duration);
+      const transcript: TranscriptUnit[] = [];
+      for await (const { unit, wav } of readTranscriptAudio(src, sourceFileRef.current, units)) {
+        setAnalysisStage(`Mentranskripsikan suara ${transcript.length + 1}/${units.length}`);
+        const text = await transcribe({ data: { audio: await audioBase64(wav), consent: true } });
+        transcript.push({ ...unit, text });
+        setPauseProgress(0.2 + 0.7 * transcript.length / units.length);
+      }
+      setAnalysisStage("Memilih pembahasan yang selesai");
+      const sections = await analyze({ data: { units: transcript, minimum: shortestFor(durMode), consent: true } });
+      const selected = selectCompleteTopics(sections, transcript, range, count, durMode);
+      setClips(selected);
+      setPauseProgress(1);
+      setPauseNote(selected.length
+        ? `${selected.length} pembahasan dipilih berdasarkan isi ucapan, masing-masing maksimal 3 menit.${count !== maxCountChoice && selected.length < count ? ` Jumlah dikurangi dari batas ${count} klip agar tidak memotong pembahasan.` : ""} Nilai menunjukkan keyakinan AI terhadap keutuhan, bukan potensi viral. Dengarkan awal dan akhirnya: AI masih bisa keliru.`
+        : "Tidak ditemukan pembahasan utuh yang cukup meyakinkan dalam batas durasi. Tidak ada potongan waktu pengganti. Coba pilih bagian lain atau durasi Ditentukan sistem.");
+    } catch (error) {
+      setClips([]);
+      setPauseNote(error instanceof Error ? error.message : "Analisis pembahasan gagal. Tidak ada potongan waktu pengganti; coba lagi nanti.");
     } finally { setProcessing(false); }
   };
 
@@ -266,7 +286,7 @@ function Dashboard() {
               <p className="text-muted-foreground">Durasi terpilih: {fmt(range[1] - range[0])}</p>
               <div className="border-t border-border pt-4">
                 <label id="clip-count-label" className="text-sm font-medium">Jumlah klip</label>
-                <p className="mt-1 text-xs text-muted-foreground">Berapa video yang dibuat AI dari bagian terpilih.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Batas atas jumlah hasil, bukan target wajib. Jumlah bisa dikurangi agar pembahasan tidak nanggung.</p>
                 <Select value={String(count)} onValueChange={(v) => { const n = Number(v); if (Number.isFinite(n)) setCount(n); }}>
                   <SelectTrigger aria-labelledby="clip-count-label" className="mt-2"><SelectValue /></SelectTrigger>
                   <SelectContent>{[maxCountChoice, ...clipCountChoices].map((n) => <SelectItem key={n} value={String(n)}>{clipCountLabel(n)}</SelectItem>)}</SelectContent>
@@ -274,16 +294,16 @@ function Dashboard() {
               </div>
               <div className="border-t border-border pt-4">
                 <label id="clip-duration-label" className="text-sm font-medium">Durasi klip</label>
-                <p className="mt-1 text-xs text-muted-foreground">{durMode === "system" ? "Sistem mencari jeda pembahasan dari suara asli. Durasi bervariasi, boleh lebih dari 1 menit, maksimal 3 menit. Jeda suara belum menjamin satu topik selesai." : durMode === "auto-unlimited" ? "Minimal 45 detik · Maksimum mengikuti bagian video terpilih." : isVariedMode(durMode) ? `Durasi setiap klip: ${durationLabel(durMode)}, bervariasi.` : `Durasi setiap klip: ${durationLabel(durMode)}.`}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{durMode === "system" ? "AI memilih satu pembahasan yang selesai dari isi ucapan. Boleh lebih dari 1 menit, tidak lebih dari 3 menit." : `Pilihan ${durationLabel(durMode)} menjadi acuan, dengan minimum ${shortestFor(durMode)} detik. Akhir pembahasan diutamakan: boleh lebih panjang, maksimal 3 menit.`}</p>
                 <Select value={String(durMode)} onValueChange={(v) => { const m = clipDurationChoices.find((d) => String(d) === v); if (m) { setDurMode(m); dropZip(); } }}>
                   <SelectTrigger aria-labelledby="clip-duration-label" className="mt-2"><SelectValue /></SelectTrigger>
-                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{isVariedMode(d) ? " (bervariasi)" : ""}</SelectItem>)}</SelectContent>
+                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{typeof d === "number" ? " (acuan)" : ""}</SelectItem>)}</SelectContent>
                 </Select>
                 {src && range[1] - range[0] < shortestFor(durMode) && (
-                  <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — {hasHardMinimum(durMode) ? "pilih bagian lebih panjang untuk membuat klip." : "klip akan lebih pendek dari itu."}</p>
+                  <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — pilih bagian lebih panjang untuk membuat klip.</p>
                 )}
-                {src && range[1] - range[0] >= shortestFor(durMode) && count !== maxCountChoice && maxClipsFor(range[1] - range[0], durMode) < count && (
-                  <p className="mt-2 text-xs text-muted-foreground">Bagian terpilih hanya cukup untuk {maxClipsFor(range[1] - range[0], durMode)} klip berdurasi minimal {shortestFor(durMode)} detik.</p>
+                {src && range[1] - range[0] > analysisMaxRange && (
+                  <p className="mt-2 text-xs text-destructive">Pilih rentang maksimal 2 jam agar analisis tetap ringan. Video sumber boleh lebih panjang.</p>
                 )}
               </div>
             </div>
@@ -323,20 +343,24 @@ function Dashboard() {
           {audioError && <p role="alert" className="mt-3 text-sm text-destructive">{audioError}</p>}
         </section>
 
+        <label className="mt-5 flex items-start gap-3 text-sm">
+          <Checkbox checked={analysisConsent} disabled={busy} onCheckedChange={(checked) => setAnalysisConsent(checked === true)} aria-label="Izinkan analisis suara dengan AI" className="mt-0.5" />
+          <span>Saya mengizinkan suara asli dikirim ke Lovable AI (OpenAI) untuk transkripsi dan analisis pembahasan. Analisis memakai kredit AI; video tidak dikirim. Tanpa izin, analisis tidak dijalankan.</span>
+        </label>
         <div className="mt-5 flex justify-end">
-          <Button onClick={generate} disabled={!src || busy || duration <= 0 || maxClipsFor(range[1] - range[0], durMode) === 0} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
-            {processing ? `Mencari jeda bicara… ${Math.round(pauseProgress * 100)}%` : `Buat ${count === maxCountChoice ? makeClips(range[0], range[1], maxCountChoice, durMode).length : count} klip ${durationLabel(durMode)} dengan AI`}
+          <Button onClick={generate} disabled={!src || busy || !analysisConsent || duration <= 0 || range[1] - range[0] < shortestFor(durMode) || range[1] - range[0] > analysisMaxRange} size="lg" className="h-auto min-h-11 w-full whitespace-normal sm:w-auto">
+            {processing ? `${analysisStage}… ${Math.round(pauseProgress * 100)}%` : count === maxCountChoice ? "Pilih pembahasan utuh sebanyak yang sesuai" : `Pilih hingga ${count} pembahasan utuh`}
           </Button>
         </div>
 
-        <p className="mt-3 text-sm text-muted-foreground" role="status">{pauseNote ?? "Titik potong otomatis mengikuti jeda suara asli jika tersedia dalam batas durasi pilihan Anda."}</p>
+        <p className="mt-3 text-sm text-muted-foreground" role="status">{pauseNote ?? "Keutuhan pembahasan diutamakan, bukan jumlah klip. Semua hasil maksimal 3 menit; bagian yang belum selesai dilewati."}</p>
 
         {clips.length > 0 && (
           <section className="mt-12">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <h2 className="text-2xl font-bold">{clips.length} klip siap viral</h2>
-                <p className="mt-1 text-sm text-muted-foreground">Diurutkan dari yang paling berpotensi viral.</p>
+                <h2 className="text-2xl font-bold">{clips.length} klip hasil pemilihan pembahasan</h2>
+                <p className="mt-1 text-sm text-muted-foreground">Diurutkan berdasarkan keyakinan AI terhadap keutuhan pembahasan. Periksa dengan mendengarkan sebelum mengunduh.</p>
                 <p className="mt-1 text-sm text-muted-foreground">Total durasi semua klip: <b className="font-semibold text-foreground">{fmt(clips.reduce((sum, c) => sum + clipDur(c), 0))}</b></p>
               </div>
               <div className="shrink-0">
@@ -502,7 +526,7 @@ export function ClipCard({ clip: c, index: i, src, blob, onBlob, audioSrc, audio
           </div>
         )}
         <span className="absolute right-3 top-3 rounded-full bg-primary px-3 py-1 text-sm font-black text-primary-foreground">#{i + 1}</span>
-        <span className="absolute left-3 top-3 rounded-full bg-background/80 px-3 py-1 text-sm font-bold text-primary">{c.score}/100</span>
+        <span title="Keyakinan AI terhadap keutuhan pembahasan, bukan skor viral" className="absolute left-3 top-3 rounded-full bg-background/80 px-3 py-1 text-sm font-bold text-primary">{c.score}/100</span>
         <span className="absolute left-3 top-11 rounded-full bg-background/80 px-2.5 py-0.5 text-xs font-bold text-foreground">Durasi {fmt(clipDur(c))}</span>
       </div>
       <div className="p-4">

@@ -42,3 +42,4 @@ use the editor.
 - Name every downloaded clip file after its own title, sanitized for the file system with a numbered fallback, and use the same name for single downloads and ZIP entries so a saved file always reads as the clip it is.
 - Keep duration-mode bounds and allocation in the shared clip planner so generation and duration controls agree without imposing legacy caps on new modes.
 - Bound browser media memory: open only the selected clip preview, release it before analysis/export, stream pause detection from file slices, cap rendered caches and flush ZIP parts so long videos do not accumulate decoders and outputs.
+- Select complete topics from sequential, bounded original-audio transcripts through server-only Lovable AI Gateway calls after explicit in-app consent; validate exact unit boundaries, reject incomplete/oversized topics without time-plan fallback, and treat count as an upper bound to avoid quota-driven cuts.
