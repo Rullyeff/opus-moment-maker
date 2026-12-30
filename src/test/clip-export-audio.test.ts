@@ -71,6 +71,11 @@ describe("Source audio preservation in shared clip export", () => {
     expect(result.audioDropped).toBe(false);
   });
 
+  it("menolak ekspor pembahasan di atas tiga menit sebelum membuka encoder", async () => {
+    await expect(exportClip("blob:source", 10, 190.01, vi.fn())).rejects.toThrow("Pembahasan melebihi 3 menit");
+    expect(mocks.init).not.toHaveBeenCalled();
+  });
+
   it("refuses to create a silent download when source audio is discarded", async () => {
     mocks.discarded = [{ track: { type: "audio" } }];
     await expect(exportClip("blob:source", 0, 5, vi.fn())).rejects.toThrow("Suara video");

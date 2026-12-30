@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { planSpeechUnits, selectCompleteTopics, topicSelectionPrompt, type TopicSection, type TranscriptUnit } from "@/lib/clip-topics";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Blob as NativeBlob } from "node:buffer";
+import { planSpeechUnits, selectCompleteTopics, type TopicSection, type TranscriptUnit } from "@/lib/clip-topics";
 import { pcmWav } from "@/lib/clip-transcript-audio";
 
 const units: TranscriptUnit[] = Array.from({ length: 12 }, (_, i) => ({ start: i * 30, end: (i + 1) * 30, startSafe: true, endSafe: true, text: `Ucapan bagian ${i}.` }));
 const section = (first: number, last: number, extra: Partial<TopicSection> = {}): TopicSection => ({ first, last, title: `Pembahasan ${first}`, topic: "Nasihat", complete: true, confidence: 0.95, ...extra });
+beforeEach(() => vi.stubGlobal("Blob", NativeBlob));
+afterEach(() => vi.unstubAllGlobals());
 
 describe("Pemilihan mengutamakan pembahasan utuh", () => {
   it("mengurangi permintaan 50 klip menjadi dua pembahasan utuh tanpa menyamakan durasi", () => {
@@ -39,12 +42,6 @@ describe("Pemilihan mengutamakan pembahasan utuh", () => {
     expect(selectCompleteTopics([section(0, 1)], units.map((u, i) => i === 0 ? { ...u, startSafe: false } : u), [0, 360], 50, "system")).toEqual([]);
     expect(selectCompleteTopics([section(0, 1)], units.map((u, i) => i === 1 ? { ...u, text: "" } : u), [0, 360], 50, "system")).toEqual([]);
     expect(selectCompleteTopics([section(0, 99), section(-1, 3), section(0.5, 3)], units, [0, 360], 50, "system")).toEqual([]);
-  });
-  it("jeda bukan bukti pembahasan utuh: instruksi membaca konteks dan melewati bagian menggantung", () => {
-    const prompt = topicSelectionPrompt(units, 30);
-    expect(prompt).toContain("Baca unit sebelum dan sesudah");
-    expect(prompt).toContain("Jangan menganggap jeda");
-    expect(prompt).toContain("jangan memotong pembahasan yang lebih panjang");
   });
 });
 

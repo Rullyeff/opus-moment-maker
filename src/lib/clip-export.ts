@@ -2,6 +2,7 @@ import { clipExportProfile, clipExportTrackStatus } from "./clip-export-profile"
 import { decodeUploadedAudio, replaceClipAudio, type ClipAudioMode } from "./clip-audio";
 import { enqueueClipExport } from "./clip-export-queue";
 import { releaseClipPreviews } from "./video-playback";
+import { enforceClipDuration } from "./clip-export-limit";
 
 export type ClipExportResult = { blob: Blob; audioDropped: boolean };
 
@@ -11,6 +12,7 @@ export function exportClip(src: string, start: number, end: number, onProgress: 
 
 async function performExport(src: string, start: number, end: number, onProgress: (p: number) => void, audioSrc: string | null, audioMode: ClipAudioMode): Promise<ClipExportResult> {
   if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) throw new Error("Durasi klip tidak valid.");
+  if (end - start > 180) throw new Error("Pembahasan melebihi 3 menit. Pilih pembahasan lain; klip tidak dipotong paksa.");
   try {
     return await renderClip(src, start, end, onProgress, audioSrc, "no-preference", audioMode);
   } catch (error) {
@@ -115,6 +117,8 @@ async function renderClip(src: string, start: number, end: number, onProgress: (
         ? await replaceClipAudio(blob, uploadedAudio, end - start, report, start)
         : await replaceClipAudio(blob, uploadedAudio, end - start, report);
     }
+    // The encoder may add a partial final frame; never let padding exceed 3 minutes.
+    if (end - start > 179.9) blob = await enforceClipDuration(blob, 180);
     onProgress(1);
     return { blob, audioDropped: trackStatus.audioDropped };
   } catch (error) {

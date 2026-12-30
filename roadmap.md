@@ -2,6 +2,7 @@
 
 - [ ] Utamakan pembahasan utuh melalui transkripsi suara asli dan pemilihan bagian berdasarkan isi; jumlah adalah batas atas, semua klip maksimal 3 menit, tanpa kembali ke potongan waktu saat analisis gagal.
 - [ ] Uji pemilihan bagian utuh, penolakan pembahasan terlalu panjang, persetujuan pengiriman suara, dan alur layar; video asli tetap belum tersedia.
+- [ ] Hapus tampilan halaman awal dan arahkan pembukaan aplikasi langsung ke dashboard; uji pembukaan alamat utama.
 
 - [x] Kurangi memori: pratinjau hanya dibuka saat diputar, lepaskan pemutar tak aktif, batasi cache dan pecah ZIP besar; pembacaan jeda memakai potongan file dan tidak menimbun semua bingkai audio.
 - [x] Uji pergantian pratinjau, pembuatan ulang, unduhan tunggal H.264/AAC, dan ZIP berisi delapan klip; hanya pemutar utama tersisa setelah ekspor, 95 tes lulus. Video asli pengguna belum tersedia.

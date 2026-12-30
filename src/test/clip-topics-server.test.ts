@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Blob as NativeBlob } from "node:buffer";
 const gateway = vi.hoisted(() => ({ transcribeAudio: vi.fn(), streamResponse: vi.fn() }));
 vi.mock("@lovable.dev/ai-gateway", async (original) => ({ ...await original<object>(), ...gateway }));
 import { analyzeTopics, transcribeUnit } from "@/lib/clip-topics.server";
@@ -10,7 +11,8 @@ const events = async function* (items: object[]) { yield* items; };
 const units = [{ start: 0, end: 30, startSafe: true, endSafe: true, text: "Sabar berarti menahan diri." }];
 
 describe("Analisis AI tidak mengganti kegagalan dengan potongan waktu", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { vi.clearAllMocks(); vi.stubGlobal("Blob", NativeBlob); });
+  afterEach(() => vi.unstubAllGlobals());
   it("menggunakan transkripsi suara asli lalu membaca hasil analisis hanya setelah selesai", async () => {
     gateway.transcribeAudio.mockResolvedValue({ text: "Ucapan asli." });
     expect(await transcribeUnit(await audioBase64(pcmWav(new Int16Array(16000))))).toBe("Ucapan asli.");

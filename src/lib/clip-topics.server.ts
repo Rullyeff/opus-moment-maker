@@ -16,7 +16,7 @@ export async function transcribeUnit(encoded: string): Promise<string> {
     const binary = atob(encoded);
     const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
     const header = new DataView(bytes.buffer);
-    if (bytes.length < 1000 || String.fromCharCode(...bytes.subarray(0, 4)) !== "RIFF" || String.fromCharCode(...bytes.subarray(8, 12)) !== "WAVE" || header.getUint16(20, true) !== 1 || header.getUint16(22, true) !== 1 || header.getUint32(24, true) !== 16000 || header.getUint16(34, true) !== 16 || bytes.length > 960044) throw new Error("Invalid WAV");
+    if (bytes.length < 1000 || String.fromCharCode(...bytes.subarray(0, 4)) !== "RIFF" || String.fromCharCode(...bytes.subarray(8, 12)) !== "WAVE" || String.fromCharCode(...bytes.subarray(12, 16)) !== "fmt " || String.fromCharCode(...bytes.subarray(36, 40)) !== "data" || header.getUint16(20, true) !== 1 || header.getUint16(22, true) !== 1 || header.getUint32(24, true) !== 16000 || header.getUint16(34, true) !== 16 || header.getUint32(40, true) !== bytes.length - 44 || bytes.length > 960364) throw new Error("Invalid WAV");
     const result = await transcribeAudio({ model: "openai/gpt-transcribe", file: new File([bytes], "speech.wav", { type: "audio/wav" }), prompt: "Transkripsikan ucapan asli dengan setia. Jangan melengkapi kalimat yang terpotong dan jangan menambah ucapan saat hening." });
     const text = typeof result === "string" ? result : result.text;
     if (text.length > 6000) throw new Error("Transcript too long");
