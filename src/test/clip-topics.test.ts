@@ -37,6 +37,11 @@ describe("Pemilihan mengutamakan pembahasan utuh", () => {
     expect(selectCompleteTopics([section(0, 0)], units, [0, 360], 50, "auto-unlimited")).toEqual([]);
     expect(selectCompleteTopics([section(0, 1)], units, [10, 360], 50, "system")).toEqual([]);
   });
+  it("menjaga batas pilihan lama tanpa memotong pembahasan yang terlalu panjang", () => {
+    expect(selectCompleteTopics([section(0, 1)], units, [0, 360], 50, "auto-45-60")).toHaveLength(1);
+    expect(selectCompleteTopics([section(0, 2)], units, [0, 360], 50, "auto-45-60")).toEqual([]);
+    expect(selectCompleteTopics([section(0, 2)], units, [0, 360], 50, "system")).toHaveLength(1);
+  });
   it("menolak awal/akhir di tengah ucapan, transkrip hilang dan indeks karangan", () => {
     expect(selectCompleteTopics([section(0, 1)], units.map((u, i) => i === 1 ? { ...u, endSafe: false } : u), [0, 360], 50, "system")).toEqual([]);
     expect(selectCompleteTopics([section(0, 1)], units.map((u, i) => i === 0 ? { ...u, startSafe: false } : u), [0, 360], 50, "system")).toEqual([]);

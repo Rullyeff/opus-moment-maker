@@ -24,11 +24,11 @@ export async function transcribeUnit(encoded: string): Promise<string> {
   } catch (error) { throw analysisError(error); }
 }
 
-export async function analyzeTopics(units: TranscriptUnit[], minimum: number): Promise<TopicSection[]> {
+export async function analyzeTopics(units: TranscriptUnit[], minimum: number, maximum = 180): Promise<TopicSection[]> {
   try {
     const stream = await streamResponse({
       model: "openai/gpt-6.1-sol",
-      input: [{ role: "user", content: topicSelectionPrompt(units, minimum) }],
+      input: [{ role: "user", content: topicSelectionPrompt(units, minimum, maximum) }],
       text: { format: { type: "json_schema", name: "complete_clip_topics", strict: true, schema: {
         type: "object", additionalProperties: false, required: ["sections"], properties: {
           sections: { type: "array", items: { type: "object", additionalProperties: false,

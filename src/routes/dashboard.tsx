@@ -9,7 +9,7 @@ import { decodeUploadedAudio, type ClipAudioMode } from "@/lib/clip-audio";
 import { clipPreviewEvent, pauseOtherVideos, releaseClipPreviews } from "@/lib/video-playback";
 import { scanClipPauses } from "@/lib/clip-pauses";
 import { analyzeClipTopics, transcribeClipUnit } from "@/lib/clip-topics.functions";
-import { analysisMaxRange, planSpeechUnits, selectCompleteTopics, type TranscriptUnit } from "@/lib/clip-topics";
+import { analysisMaxRange, planSpeechUnits, selectCompleteTopics, topicMaximumFor, type TranscriptUnit } from "@/lib/clip-topics";
 import { audioBase64, readTranscriptAudio } from "@/lib/clip-transcript-audio";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Music2, Pause, Play, Upload, X } from "lucide-react";
@@ -149,7 +149,7 @@ function Dashboard() {
         setPauseProgress(0.2 + 0.7 * transcript.length / units.length);
       }
       setAnalysisStage("Memilih pembahasan yang selesai");
-      const sections = await analyze({ data: { units: transcript, minimum: shortestFor(durMode), consent: true } });
+      const sections = await analyze({ data: { units: transcript, minimum: shortestFor(durMode), maximum: topicMaximumFor(durMode), consent: true } });
       const selected = selectCompleteTopics(sections, transcript, range, count, durMode);
       setClips(selected);
       setPauseProgress(1);
@@ -274,12 +274,12 @@ function Dashboard() {
             <p className="mt-1 text-sm text-muted-foreground">Pilih bagian video yang ingin diproses AI.</p>
             <div className="mt-5 space-y-4 text-sm">
               <label className="block">Mulai: <b>{fmt(range[0])}</b>
-                <input type="range" min={0} max={duration || 1} step={0.1} value={range[0]} disabled={!src}
+                <input type="range" min={0} max={duration || 1} step={0.1} value={range[0]} disabled={!src || busy}
                   className="mt-2 w-full accent-primary"
                   onChange={(e) => { const v = Math.min(+e.target.value, range[1] - 1); setRange([v, range[1]]); if (videoRef.current) videoRef.current.currentTime = v; }} />
               </label>
               <label className="block">Selesai: <b>{fmt(range[1])}</b>
-                <input type="range" min={0} max={duration || 1} step={0.1} value={range[1]} disabled={!src}
+                <input type="range" min={0} max={duration || 1} step={0.1} value={range[1]} disabled={!src || busy}
                   className="mt-2 w-full accent-primary"
                   onChange={(e) => { const v = Math.max(+e.target.value, range[0] + 1); setRange([range[0], v]); if (videoRef.current) videoRef.current.currentTime = v; }} />
               </label>
@@ -287,17 +287,17 @@ function Dashboard() {
               <div className="border-t border-border pt-4">
                 <label id="clip-count-label" className="text-sm font-medium">Jumlah klip</label>
                 <p className="mt-1 text-xs text-muted-foreground">Batas atas jumlah hasil, bukan target wajib. Jumlah bisa dikurangi agar pembahasan tidak nanggung.</p>
-                <Select value={String(count)} onValueChange={(v) => { const n = Number(v); if (Number.isFinite(n)) setCount(n); }}>
+                <Select value={String(count)} disabled={busy} onValueChange={(v) => { const n = Number(v); if (Number.isFinite(n)) setCount(n); }}>
                   <SelectTrigger aria-labelledby="clip-count-label" className="mt-2"><SelectValue /></SelectTrigger>
                   <SelectContent>{[maxCountChoice, ...clipCountChoices].map((n) => <SelectItem key={n} value={String(n)}>{clipCountLabel(n)}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="border-t border-border pt-4">
                 <label id="clip-duration-label" className="text-sm font-medium">Durasi klip</label>
-                <p className="mt-1 text-xs text-muted-foreground">{durMode === "system" ? "AI memilih satu pembahasan yang selesai dari isi ucapan. Boleh lebih dari 1 menit, tidak lebih dari 3 menit." : `Pilihan ${durationLabel(durMode)} menjadi acuan, dengan minimum ${shortestFor(durMode)} detik. Akhir pembahasan diutamakan: boleh lebih panjang, maksimal 3 menit.`}</p>
-                <Select value={String(durMode)} onValueChange={(v) => { const m = clipDurationChoices.find((d) => String(d) === v); if (m) { setDurMode(m); dropZip(); } }}>
+                <p className="mt-1 text-xs text-muted-foreground">{durMode === "system" ? "AI memilih satu pembahasan yang selesai dari isi ucapan. Boleh lebih dari 1 menit, tidak lebih dari 3 menit." : `Batas pilihan tetap berlaku: ${shortestFor(durMode)}–${topicMaximumFor(durMode)} detik. Pembahasan yang tidak muat dilewati, bukan dipotong paksa. Pilih Ditentukan sistem untuk memberi ruang hingga 3 menit.`}</p>
+                <Select value={String(durMode)} disabled={busy} onValueChange={(v) => { const m = clipDurationChoices.find((d) => String(d) === v); if (m) { setDurMode(m); dropZip(); } }}>
                   <SelectTrigger aria-labelledby="clip-duration-label" className="mt-2"><SelectValue /></SelectTrigger>
-                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}{typeof d === "number" ? " (acuan)" : ""}</SelectItem>)}</SelectContent>
+                  <SelectContent>{clipDurationChoices.map((d) => <SelectItem key={String(d)} value={String(d)}>{durationLabel(d)}</SelectItem>)}</SelectContent>
                 </Select>
                 {src && range[1] - range[0] < shortestFor(durMode) && (
                   <p className="mt-2 text-xs text-destructive">Bagian terpilih kurang dari {shortestFor(durMode)} detik — pilih bagian lebih panjang untuk membuat klip.</p>
